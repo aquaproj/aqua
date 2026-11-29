@@ -1,28 +1,28 @@
 {
   "checksums": [
     {
-      "id": "github_release/github.com/sigstore/cosign/v3.1.5/cosign-darwin-amd64",
-      "checksum": "8B6133EBDAF1E5C50DF1EB4602D242A0581B63BBCF5FFF3883148781CBA71403",
+      "id": "github_release/github.com/sigstore/cosign/v3.1.6/cosign-darwin-amd64",
+      "checksum": "A91EEBD5824C1D40A2F3FB730A65F470EC0ACF99E5C63DC7B79C322EEB9B5549",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/sigstore/cosign/v3.1.5/cosign-darwin-arm64",
-      "checksum": "35CFCEFFE68448019F75BCBB2C470045EE2F4264CF5AD6D564F08F327F97D13F",
+      "id": "github_release/github.com/sigstore/cosign/v3.1.6/cosign-darwin-arm64",
+      "checksum": "0CE6045C42E9F21427B3A8B70D54B130CA35CDD88A38358CC303FC6FEC7366BA",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/sigstore/cosign/v3.1.5/cosign-linux-amd64",
-      "checksum": "912502DEF4BAF810EAF36B210A4F51E1DA214F9F6D664E2A9A2154CFC67EE0D6",
+      "id": "github_release/github.com/sigstore/cosign/v3.1.6/cosign-linux-amd64",
+      "checksum": "318A99ADE4156A0C4113AA983B46C0A0830FA7896A096C63121EE47B610A94C6",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/sigstore/cosign/v3.1.5/cosign-linux-arm64",
-      "checksum": "516893301E9EC0F2594EDFCF8F943EC3B3BA96F3AAD2B507EFF2B71E644E5FCA",
+      "id": "github_release/github.com/sigstore/cosign/v3.1.6/cosign-linux-arm64",
+      "checksum": "BBB2EBC765F483CF9FAC42DA8763DDDC2B55B350EE12EA0C44A520A6D6D52334",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/sigstore/cosign/v3.1.5/cosign-windows-amd64.exe",
-      "checksum": "B7716EACA8D592869FEEFFBCB4F826963F2FEBA3C5E72A03019FE024059AD1FC",
+      "id": "github_release/github.com/sigstore/cosign/v3.1.6/cosign-windows-amd64.exe",
+      "checksum": "0A5ABB35F16B18266D6F3991CB69F8933C4449C1EAFB475AE57BDE554B273DDF",
       "algorithm": "sha256"
     },
     {
