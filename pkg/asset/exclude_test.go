@@ -97,6 +97,20 @@ func Test_Exclude(t *testing.T) { //nolint:funlen
 			exp:       true,
 		},
 		{
+			// Spelled powerpc64le rather than ppc64le, it was taken for linux/amd64.
+			name:      "powerpc64le",
+			pkgName:   "microsoft/ripgrep-prebuilt",
+			assetName: "ripgrep-v13.0.0-4-powerpc64le-unknown-linux-gnu.tar.gz",
+			exp:       true,
+		},
+		{
+			// A 32-bit macOS build, which Rosetta 2 can't run.
+			name:      "i686",
+			pkgName:   "XAMPPRocky/tokei",
+			assetName: "tokei-i686-apple-darwin.tar.gz",
+			exp:       true,
+		},
+		{
 			name:      "armhf",
 			pkgName:   "ahmetb/kubectx",
 			assetName: "kubectx_v0.9.4_windows_armhf.zip",
