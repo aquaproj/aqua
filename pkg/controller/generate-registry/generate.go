@@ -363,8 +363,26 @@ func packslipConfig(pkgInfo *registry.PackageInfo) *registry.Packslip {
 	}
 }
 
+// keylessSuffixes are the infixes a release puts between an asset's name and the
+// extension of its keyless signature, certificate or bundle. A release signed both ways
+// tells the two apart by them, and the keyless one is the one a certificate goes with:
+// terraform-linters/tflint v0.43.0 to v0.46.1 publish checksums.txt.sig, a binary OpenPGP
+// signature, beside checksums.txt.keyless.sig and checksums.txt.pem, and the OpenPGP one
+// paired with the certificate fails every verification.
+var keylessSuffixes = []string{"-keyless", ".keyless"} //nolint:gochecknoglobals
+
+// isKeylessSignature says whether a signature's name marks it as keyless.
+func isKeylessSignature(name string) bool {
+	for _, k := range keylessSuffixes {
+		if strings.HasSuffix(name, k+".sig") {
+			return true
+		}
+	}
+	return false
+}
+
 func findSignature(assetNames map[string]struct{}, checksumAssetName string) string {
-	for _, suf := range []string{"-keyless.sig", ".sig"} {
+	for _, suf := range []string{"-keyless.sig", ".keyless.sig", ".sig"} {
 		sig := checksumAssetName + suf
 		if _, ok := assetNames[sig]; ok {
 			return sig
@@ -383,7 +401,7 @@ func findPubKey(assetNames map[string]struct{}) string {
 }
 
 func findCertificate(assetNames map[string]struct{}, checksumAssetName string) string {
-	for _, suf := range []string{"-keyless.pem", ".pem"} {
+	for _, suf := range []string{"-keyless.pem", ".keyless.pem", ".pem"} {
 		cert := checksumAssetName + suf
 		if _, ok := assetNames[cert]; ok {
 			return cert
@@ -401,7 +419,7 @@ func findCertificate(assetNames map[string]struct{}, checksumAssetName string) s
 // certificate, and rekor-cli-linux-amd64.sigstore.json, which holds neither a
 // certificate nor a key.
 func findCosignBundle(assetNames map[string]struct{}, assetName string) string {
-	for _, prefix := range []string{"-keyless", ""} {
+	for _, prefix := range []string{"-keyless", ".keyless", ""} {
 		for _, suf := range []string{".cosign.bundle", ".bundle", ".sigstore", ".sigstore.json"} {
 			bundle := assetName + prefix + suf
 			if _, ok := assetNames[bundle]; ok {
@@ -472,7 +490,7 @@ func InferCosign(repoOwner, repoName, assetName string, assetNames map[string]st
 	}
 
 	// If we do not have a certificate and the signature is not keyless, try public key
-	if certificateAssetName == "" && !strings.HasSuffix(signatureAssetName, "-keyless.sig") {
+	if certificateAssetName == "" && !isKeylessSignature(signatureAssetName) {
 		pubKeyAssetName := findPubKey(assetNames)
 		if pubKeyAssetName != "" {
 			cosign.Opts = append(cosign.Opts,
