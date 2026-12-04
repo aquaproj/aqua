@@ -370,6 +370,32 @@ func TestController_checkChecksumCosign(t *testing.T) { //nolint:funlen
 			},
 		},
 		{
+			name: "a keyless signature with a dot is preferred over another signature",
+			pkgInfo: &registry.PackageInfo{
+				RepoOwner: repoOwner,
+				RepoName:  repoName,
+			},
+			checksumFileName: fileChecksumsTxt,
+			assetNames: map[string]struct{}{
+				fileChecksumsTxt:            {},
+				fileChecksumsTxtSig:         {},
+				"checksums.txt.keyless.sig": {},
+				"checksums.txt.pem":         {},
+			},
+			want: &registry.Cosign{
+				Opts: []string{
+					"--certificate",
+					"https://github.com/owner/repo/releases/download/{{.Version}}/checksums.txt.pem",
+					flagCertIdentityRegexp,
+					regexpCertIdentity,
+					flagCertOIDCIssuer,
+					urlOIDCIssuer,
+					flagSignature,
+					"https://github.com/owner/repo/releases/download/{{.Version}}/checksums.txt.keyless.sig",
+				},
+			},
+		},
+		{
 			name: "with public key and signature",
 			pkgInfo: &registry.PackageInfo{
 				RepoOwner: repoOwner,
