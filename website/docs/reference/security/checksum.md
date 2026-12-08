@@ -34,8 +34,9 @@ When a tool is installed, aqua verifies the checksum as the following.
 aqua gets the expected checksum from the following sources.
 
 1. `aqua-checksums.json`
+1. checksum files that each tools publish, if the signature verification of the checksum file is configured
 1. [GitHub Release Asset Digest](#github-release-asset-digest) (`aqua >= v2.59.0`)
-1. checksum files that each tools publish
+1. checksum files that each tools publish, if the signature verification of the checksum file isn't configured
 1. If the tool doesn't publish checksum files, aqua treats the checksum calculated from the downloaded asset as the expected checksum
 
 e.g. `aqua-checksums.json`
@@ -72,10 +73,10 @@ aqua >= [v2.59.0](https://github.com/aquaproj/aqua/releases/tag/v2.59.0) [#4517]
 
 GitHub API returns the SHA256 digest of each GitHub Release asset.
 For packages of the type `github_release`, aqua gets the expected checksum from the digest instead of downloading the checksum file.
-aqua gets the digest only when both of the following are true:
 
-- The package type is `github_release`
-- The signature verification of the checksum file ([Cosign](/docs/reference/security/cosign-slsa), [Minisign](/docs/reference/security/minisign), or [GitHub Artifact Attestations](/docs/reference/security/github-artifact-attestations)) isn't configured. If it's configured, aqua downloads and verifies the checksum file so that the signature verification isn't skipped
+A signed checksum file takes precedence over the digest.
+If the signature verification of the checksum file ([Cosign](/docs/reference/security/cosign-slsa), [Minisign](/docs/reference/security/minisign), or [GitHub Artifact Attestations](/docs/reference/security/github-artifact-attestations)) is configured, aqua doesn't use the digest, and downloads and verifies the checksum file so that the signature verification isn't skipped.
+aqua uses the digest only when the package type is `github_release` and the signature verification of the checksum file isn't configured.
 
 When aqua installs a package, it also requires the package's checksum configuration in the registry to be enabled.
 If it isn't, aqua treats the checksum calculated from the downloaded asset as the expected checksum.
