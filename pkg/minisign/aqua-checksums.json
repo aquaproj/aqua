@@ -16,18 +16,18 @@
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/jedisct1/minisign/0.12/minisign-0.12-linux.tar.gz",
-      "checksum": "9A599B48BA6EB7B1E80F12F36B94CECA7C00B7A5173C95C3EFC88D9822957E73",
+      "id": "github_release/github.com/jedisct1/minisign/2.0.0/minisign-2.0.0-linux.tar.gz",
+      "checksum": "4BD0249E44DD9859F90DA0B01EFF8B837B34F3986BC77DB35310AD370790E14F",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/jedisct1/minisign/0.12/minisign-0.12-macos.zip",
-      "checksum": "89000B19535765F9CFFC65A65D64A820F433EF6DB8020667F7570E06BF6AAC63",
+      "id": "github_release/github.com/jedisct1/minisign/2.0.0/minisign-2.0.0-macos.zip",
+      "checksum": "011DBFF0F96B630907B0E2B21F82219EEEFF535C0798073384F61E1541922C86",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/jedisct1/minisign/0.12/minisign-0.12-win64.zip",
-      "checksum": "37B600344E20C19314B2E82813DB2BFDCC408B77B876F7727889DBD46D539479",
+      "id": "github_release/github.com/jedisct1/minisign/2.0.0/minisign-2.0.0-win64.zip",
+      "checksum": "36853768A2B621F8B8366837563E16CDAB8425EE94DAFD921ACB9F364774442A",
       "algorithm": "sha256"
     },
     {
