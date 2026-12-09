@@ -1,6 +1,7 @@
 package resolve_test
 
 import (
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
@@ -234,21 +235,44 @@ func TestResolve_githubArchive(t *testing.T) {
 }
 
 // A package that resolves to nothing anywhere can't be locked, and an empty list
-// would look like a successful resolution.
+// would look like a successful resolution. Callers tell the error apart with
+// errors.Is, so it must be ErrNoSupportedEnv.
 func TestResolve_noSupportedEnv(t *testing.T) {
 	t.Parallel()
-	_, err := resolve.Resolve(logger(), &resolve.Param{
-		PkgName: "foo/foo",
-		Version: "v1.0.0",
-		PkgInfo: &registry.PackageInfo{
-			Type:          "github_release",
-			RepoOwner:     "foo",
-			RepoName:      "foo",
-			SupportedEnvs: registry.SupportedEnvs{"linux/amd64"},
+	tests := []struct {
+		name    string
+		pkgInfo *registry.PackageInfo
+	}{
+		{
+			name: "github_release without asset",
+			pkgInfo: &registry.PackageInfo{
+				Type:          "github_release",
+				RepoOwner:     "foo",
+				RepoName:      "foo",
+				SupportedEnvs: registry.SupportedEnvs{"linux/amd64"},
+			},
 		},
-	})
-	if err == nil {
-		t.Fatal("an error must be returned")
+		{
+			name: "github_content without path",
+			pkgInfo: &registry.PackageInfo{
+				Type:      "github_content",
+				RepoOwner: "foo",
+				RepoName:  "foo",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := resolve.Resolve(logger(), &resolve.Param{
+				PkgName: "foo/foo",
+				Version: "v1.0.0",
+				PkgInfo: tt.pkgInfo,
+			})
+			if !errors.Is(err, resolve.ErrNoSupportedEnv) {
+				t.Fatalf("want ErrNoSupportedEnv, got %v", err)
+			}
+		})
 	}
 }
 
