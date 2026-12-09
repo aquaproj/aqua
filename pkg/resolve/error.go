@@ -2,10 +2,11 @@ package resolve
 
 import "errors"
 
-// errNoSupportedEnv is returned when a package resolves to nothing anywhere. A
+// ErrNoSupportedEnv is returned when a package resolves to nothing anywhere. A
 // package that can't be installed on any environment can't be locked either, and
-// returning an empty list would look like a successful resolution.
-var errNoSupportedEnv = errors.New("the package supports no environment")
+// returning an empty list would look like a successful resolution. It is exported so
+// that callers can tell it apart with errors.Is rather than by its wording.
+var ErrNoSupportedEnv = errors.New("the package supports no environment")
 
 // errVarHasNoValue is returned for a variable the definition declares but nothing
 // fills. Static resolution has no one to ask for a value, so the variable would be

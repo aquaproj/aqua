@@ -80,7 +80,7 @@ func Resolve(logger *slog.Logger, param *Param) ([]*lockfile.Package, error) {
 		pkgs = append(pkgs, pkg)
 	}
 	if len(pkgs) == 0 {
-		return nil, errNoSupportedEnv
+		return nil, ErrNoSupportedEnv
 	}
 	return dropRedundantVariants(pkgs), nil
 }
