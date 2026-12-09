@@ -12,6 +12,19 @@
     'tests/update/**',
     'tests/insert/**',
   ],
+  packageRules: [
+    {
+      // minisign 2.x's macOS binary requires macOS 15 or later, while 0.12 runs on macOS 13.
+      // Keep 0.x until aqua stops supporting macOS 13 and 14 on Apple Silicon.
+      matchPackageNames: [
+        'jedisct1/minisign',
+      ],
+      matchUpdateTypes: [
+        'major',
+      ],
+      enabled: false,
+    },
+  ],
   customManagers: [
     {
       customType: 'regex',
