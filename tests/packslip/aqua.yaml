@@ -8,5 +8,5 @@ registries:
     type: local
     path: registry.yaml
 packages:
-  - name: jdx/hk@v2.15.0
+  - name: jdx/hk@v2.16.0
     registry: packslip
