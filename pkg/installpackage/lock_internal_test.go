@@ -6,15 +6,27 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/aquaproj/aqua/v2/pkg/checksum"
 	"github.com/aquaproj/aqua/v2/pkg/config"
 	"github.com/aquaproj/aqua/v2/pkg/config/aqua"
+	"github.com/aquaproj/aqua/v2/pkg/config/registry"
+	"github.com/aquaproj/aqua/v2/pkg/cosign"
+	"github.com/aquaproj/aqua/v2/pkg/ghattestation"
+	"github.com/aquaproj/aqua/v2/pkg/link"
 	"github.com/aquaproj/aqua/v2/pkg/lockfile"
+	"github.com/aquaproj/aqua/v2/pkg/minisign"
+	"github.com/aquaproj/aqua/v2/pkg/packslip"
 	"github.com/aquaproj/aqua/v2/pkg/runtime"
+	"github.com/aquaproj/aqua/v2/pkg/slsa"
+	"github.com/aquaproj/aqua/v2/pkg/unarchive"
+	"github.com/aquaproj/aqua/v2/pkg/vacuum"
 )
 
 // fakeLockSource answers with the registry's definition of gh, whose only command is gh.
@@ -233,5 +245,49 @@ func TestInstaller_resolveLockedTargets_pendingFiltered(t *testing.T) {
 	})
 	if failed || len(got) != 0 || len(pending) != 0 {
 		t.Errorf("got %d targets and %d pending, failed=%v; want none, not failed", len(got), len(pending), failed)
+	}
+}
+
+// A locked package whose definition can't be read from its registry fails the install the
+// way a package that can't be resolved does, even when another package is installed: the
+// error tells the caller to go on to the other configuration files.
+func TestInstaller_InstallPackages_lockedReadFailure(t *testing.T) {
+	t.Parallel()
+	logger := slog.New(slog.DiscardHandler)
+	rootDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(rootDir, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The other package is taken as installed, so that nothing is run for it.
+	exePath := filepath.Join(rootDir, "pkgs", "go_install", "github.com", "suzuki-shunsuke", "go-tool", "v2.0.3", "bin", "go-tool")
+	if err := os.MkdirAll(filepath.Dir(exePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exePath, nil, 0o755); err != nil { //nolint:gosec
+		t.Fatal(err)
+	}
+	param := &config.Param{RootDir: rootDir, MaxParallelism: 5}
+	rt := &runtime.Runtime{GOOS: "linux", GOARCH: "amd64"}
+	is := New(param, nil, rt, link.New(), nil, &checksum.Calculator{}, unarchive.New(nil), &cosign.MockVerifier{}, &slsa.MockVerifier{}, &minisign.MockVerifier{}, &packslip.MockVerifier{}, &ghattestation.MockVerifier{}, &MockGoInstallInstaller{}, &MockGoBuildInstaller{}, &MockCargoPackageInstaller{}, vacuum.NewMock(rootDir, nil, nil))
+	err := is.InstallPackages(t.Context(), logger, &ParamInstallPackages{
+		Config: &aqua.Config{
+			Registries: aqua.Registries{"standard": {Name: "standard", Type: "github_content", RepoOwner: "aquaproj", RepoName: "aqua-registry", Ref: "v4.0.0", Path: "registry.yaml"}},
+			Packages:   []*aqua.Package{{Name: "suzuki-shunsuke/go-tool", Version: "v2.0.3", Registry: "standard"}},
+		},
+		Registries: map[string]*registry.Config{
+			"standard": {PackageInfos: registry.PackageInfos{
+				{Type: "go_install", RepoOwner: "suzuki-shunsuke", RepoName: "go-tool"},
+			}},
+		},
+		// fakeLockSource rejects the commands, the way a registry that changed after
+		// the lock file was written does.
+		LockedPackages: []*Target{lockedTestTarget("gh", "git")},
+		LockSource:     fakeLockSource{},
+	})
+	if !errors.Is(err, ErrPrepareFailure) {
+		t.Errorf("got %v, want ErrPrepareFailure", err)
+	}
+	if _, err := os.Lstat(filepath.Join(rootDir, "bin", "go-tool")); err != nil {
+		t.Errorf("the link of the other package must be created: %v", err)
 	}
 }

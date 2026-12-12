@@ -221,12 +221,7 @@ type DownloadParam struct {
 	RequireChecksum bool
 }
 
-// InstallPackages links and installs the packages of a configuration.
-//
-// The cyclop exception is temporary: merging main added a branch for a package that failed
-// to be resolved or linked beside the one for a package with no build for this machine
-// yet, and treating the latter as the former removes that branch and the exception.
-func (is *Installer) InstallPackages(ctx context.Context, logger *slog.Logger, param *ParamInstallPackages) error { //nolint:cyclop
+func (is *Installer) InstallPackages(ctx context.Context, logger *slog.Logger, param *ParamInstallPackages) error {
 	targets, failed := is.listTargets(logger, param)
 	targets, pending, failedLocked := is.resolveLockedTargets(ctx, logger, targets, param)
 	failed = failed || failedLocked
@@ -265,14 +260,11 @@ func (is *Installer) InstallPackages(ctx context.Context, logger *slog.Logger, p
 	if err := is.installTargets(ctx, logger, targets, param); err != nil {
 		return err
 	}
-	// The other packages are installed first, the way a package with no build for
-	// this machine doesn't stop them, but a package that can't be used yet fails the
-	// run.
-	if len(pending) > 0 {
-		return errInstallFailure
-	}
 	// A package that failed before being installed doesn't stop the others, but fails
-	// the run once they are installed.
+	// the run once they are installed. That includes a package the registry has no
+	// build of for this machine yet: it can't be used, but like a package with no
+	// build for this machine at all, it stops neither the other packages nor the other
+	// configuration files.
 	if failed {
 		return ErrPrepareFailure
 	}
