@@ -1,9 +1,12 @@
 package install_test
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -72,6 +75,38 @@ packages:
 		rootDir + "/bin/aqua-installer": "../aqua-proxy",
 		rootDir + "/bin/aqua-proxy":     "../" + proxyPath,
 	}
+	// filesPrepareFailure adds a package the registry doesn't have to aqua.yaml, and a
+	// global configuration file whose package is installed but has no link yet. The
+	// link shows that the global configuration file is processed after aqua.yaml fails.
+	filesPrepareFailure := maps.Clone(files)
+	filesPrepareFailure[workspace+"/aqua.yaml"] = `registries:
+- type: local
+  name: standard
+  path: registry.yaml
+packages:
+- name: aquaproj/aqua-installer@v1.0.0
+- name: aquaproj/not-found@v1.0.0
+`
+	filesPrepareFailure[workspace+"/registry.yaml"] = `packages:
+- type: github_content
+  repo_owner: aquaproj
+  repo_name: aqua-installer
+  path: aqua-installer
+- type: github_content
+  repo_owner: aquaproj
+  repo_name: foo
+  path: foo
+`
+	// In the workspace, so that it shares the policy file and the registry, but under
+	// a name the config finder doesn't pick up.
+	filesPrepareFailure[workspace+"/global.yaml"] = `registries:
+- type: local
+  name: standard
+  path: registry.yaml
+packages:
+- name: aquaproj/foo@v1.0.0
+`
+	filesPrepareFailure[rootDir+"/pkgs/github_content/github.com/aquaproj/foo/v1.0.0/foo/foo"] = ``
 	data := []struct {
 		name              string
 		files             map[string]string
@@ -81,6 +116,12 @@ packages:
 		rt                *runtime.Runtime
 		registryInstaller install.RegistryInstaller
 		isErr             bool
+		// errIs is the error the returned error must match with errors.Is.
+		errIs error
+		// globalConfigs are the paths of global configuration files relative to the home directory.
+		globalConfigs []string
+		// wantLinks are the paths of links relative to the home directory that must exist after installing.
+		wantLinks []string
 	}{
 		{
 			name: "normal",
@@ -142,6 +183,45 @@ packages:
 			links: links,
 			isErr: true,
 		},
+		{
+			name: "a package not found in the registry doesn't stop the other configuration files",
+			rt: &runtime.Runtime{
+				GOOS:   "linux",
+				GOARCH: "amd64",
+			},
+			param: &config.Param{
+				ConfigFilePath: "aqua.yaml",
+				MaxParallelism: 5,
+				All:            true,
+			},
+			files:         filesPrepareFailure,
+			dirs:          dirs,
+			links:         links,
+			globalConfigs: []string{workspace + "/global.yaml"},
+			wantLinks:     []string{rootDir + "/bin/foo"},
+			isErr:         true,
+			errIs:         installpackage.ErrPrepareFailure,
+		},
+		{
+			name: "a package not found in the registry and a name not found",
+			rt: &runtime.Runtime{
+				GOOS:   "linux",
+				GOARCH: "amd64",
+			},
+			param: &config.Param{
+				ConfigFilePath: "aqua.yaml",
+				MaxParallelism: 5,
+				All:            true,
+				Args:           []string{"aqua-installer", "bar"},
+			},
+			files:         filesPrepareFailure,
+			dirs:          dirs,
+			links:         links,
+			globalConfigs: []string{workspace + "/global.yaml"},
+			wantLinks:     []string{rootDir + "/bin/foo"},
+			isErr:         true,
+			errIs:         installpackage.ErrPrepareFailure,
+		},
 	}
 	logger := slog.New(slog.DiscardHandler)
 	registryDownloader := download.NewGitHubContentFileDownloader(nil, download.NewHTTPDownloader(logger, http.DefaultClient))
@@ -159,6 +239,10 @@ packages:
 			}
 			d.param.CWD = filepath.Join(home, workspace)
 			d.param.RootDir = filepath.Join(home, filepath.FromSlash(rootDir))
+			d.param.GlobalConfigFilePaths = nil
+			for _, p := range d.globalConfigs {
+				d.param.GlobalConfigFilePaths = append(d.param.GlobalConfigFilePaths, filepath.Join(home, filepath.FromSlash(p)))
+			}
 
 			downloader := download.NewDownloader(nil, download.NewHTTPDownloader(logger, http.DefaultClient))
 			executor := &osexec.Mock{}
@@ -167,15 +251,36 @@ packages:
 			policyFinder := policy.NewConfigFinder()
 			policyReader := policy.NewReader(&policy.MockValidator{}, policyFinder, policy.NewConfigReader())
 			ctrl := install.New(d.param, finder.NewConfigFinder(), reader.New(d.param), registry.New(d.param, registryDownloader, d.rt, &cosign.MockVerifier{}, &slsa.MockVerifier{}), pkgInstaller, d.rt, policyReader)
-			if err := ctrl.Install(ctx, logger, d.param); err != nil {
-				if d.isErr {
-					return
-				}
-				t.Fatal(err)
-			}
-			if d.isErr {
-				t.Fatal("error must be returned")
-			}
+			err := ctrl.Install(ctx, logger, d.param)
+			checkLinks(t, home, d.wantLinks)
+			checkErr(t, err, d.isErr, d.errIs)
 		})
+	}
+}
+
+// checkLinks checks that the links exist. The paths are relative to the home directory.
+func checkLinks(t *testing.T, home string, paths []string) {
+	t.Helper()
+	for _, p := range paths {
+		if _, err := os.Lstat(filepath.Join(home, filepath.FromSlash(p))); err != nil {
+			t.Errorf("the link %s must be created: %v", p, err)
+		}
+	}
+}
+
+// checkErr checks the error Install returns. errIs is skipped if nil.
+func checkErr(t *testing.T, err error, isErr bool, errIs error) {
+	t.Helper()
+	if err == nil {
+		if isErr {
+			t.Fatal("error must be returned")
+		}
+		return
+	}
+	if !isErr {
+		t.Fatal(err)
+	}
+	if errIs != nil && !errors.Is(err, errIs) {
+		t.Fatalf("the error must be %v: %v", errIs, err)
 	}
 }
