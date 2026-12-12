@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/aquaproj/aqua/v2/pkg/config/registry"
 	"github.com/aquaproj/aqua/v2/pkg/domain"
@@ -47,7 +48,65 @@ type Registry struct {
 	// that whoever offers versions decides whether to offer it.
 	Prerelease bool `json:"prerelease,omitempty"`
 
+	// Pending lists the environments the release had no build for yet when the file was
+	// generated, which ar2 keeps checking until Pending.Until and adds to the file once
+	// they can be fetched. It is nil when every environment the version is expected to
+	// have was there, which is what a file generated before this was recorded says too.
+	Pending *Pending `json:"pending,omitempty"`
+
 	Assets []*Asset `json:"assets"`
+}
+
+// Pending is the environments of a version the registry is still waiting for.
+//
+// The file can change while Until hasn't passed: ar2 adds an environment once its build
+// can be fetched. After Until it is as final as any other file, and the environments
+// left are ones the registry gave up on, so a reader treats a Pending whose Until has
+// passed as if there were none.
+type Pending struct {
+	// Until is the last time ar2 checks the environments again, as RFC 3339. It is
+	// set once, when the version is first generated, and never moves.
+	Until        string                `json:"until"`
+	Environments []*PendingEnvironment `json:"environments"`
+}
+
+// PendingEnvironment is one environment the registry is waiting for.
+type PendingEnvironment struct {
+	OS       string            `json:"os"`
+	Arch     string            `json:"arch"`
+	Variants map[string]string `json:"variants,omitempty"`
+	// From is the latest version that had an entry for the environment. ar2 compares
+	// the entry it adds with that version's.
+	From string `json:"from,omitempty"`
+	// Commands are the names of the commands the entry of From has. They are what lets
+	// aqua tell which package a command belongs to before the entry exists, so that
+	// running the command says the build isn't there yet rather than that there is no
+	// such command. Empty means what an asset without files means: one command, named
+	// after the package.
+	Commands []string `json:"commands,omitempty"`
+}
+
+// UntilTime is Until as a time, and false when it can't be read. A Pending whose Until
+// can't be read is treated as having passed: waiting for a time nobody can tell would
+// be waiting for good.
+func (p *Pending) UntilTime() (time.Time, bool) {
+	if p == nil {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339, p.Until)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t, true
+}
+
+// ActivePending is Pending while its Until hasn't passed at now, and nil otherwise.
+func (r *Registry) ActivePending(now time.Time) *Pending {
+	until, ok := r.Pending.UntilTime()
+	if !ok || !now.Before(until) {
+		return nil
+	}
+	return r.Pending
 }
 
 // Asset is everything needed to install the package on one environment.
@@ -154,6 +213,8 @@ type Client struct {
 	// catalogue is what the registry says it holds, read once, for the same reason.
 	catalogue     *Index
 	catalogueOnce sync.Once
+	// now is the clock Pending.Until is compared with.
+	now func() time.Time
 }
 
 // New creates a Client. An empty owner or name falls back to aqua-registry-g2, and a
@@ -165,7 +226,7 @@ func New(dl Downloader, cache *Cache, repoOwner, repoName string) *Client {
 	if repoName == "" {
 		repoName = DefaultRepoName
 	}
-	return &Client{dl: dl, cache: cache, repoOwner: repoOwner, repoName: repoName}
+	return &Client{dl: dl, cache: cache, repoOwner: repoOwner, repoName: repoName, now: time.Now}
 }
 
 // Get returns the registry.json of one package version.
@@ -174,41 +235,31 @@ func New(dl Downloader, cache *Cache, repoOwner, repoName string) *Client {
 // returning something empty: the caller decides whether to fall back to another
 // registry, and an empty result would look like a package supporting no environment.
 func (c *Client) Get(ctx context.Context, logger *slog.Logger, pkgName, version string) (*Registry, error) {
-	cachePath := ""
-	if c.cache != nil {
-		// Keyed by the name that was asked for, so a file that has been read once is
-		// found again without resolving anything.
-		cachePath = c.cache.Path(c.repoOwner, c.repoName, pkgName, version)
-		if b := c.cache.Read(cachePath); b != nil {
-			if registry, err := parseRegistry(b); err == nil {
-				logger.Debug("read registry.json from the cache", "cache_path", cachePath)
-				return registry, nil
-			}
-			// A cached file that doesn't parse is a copy gone wrong, and the
-			// original can be fetched again. Fetching replaces it.
-			logger.Debug("the cached registry.json is broken", "cache_path", cachePath)
-		}
-	}
-
-	b, err := c.download(ctx, logger, pkgName, version)
-	if err != nil {
-		return nil, err
-	}
-	registry, err := parseRegistry(b)
-	if err != nil {
-		return nil, err
-	}
-
-	// Only a file that parsed is cached, so a bad response isn't kept.
-	if cachePath != "" {
-		if err := c.cache.Write(cachePath, b); err != nil {
-			// The fetch succeeded, so failing here would throw away a good
-			// answer over a copy of it.
-			slogerr.WithError(logger, err).Warn("cache registry.json", "cache_path", cachePath)
-		}
-	}
-	return registry, nil
+	return c.get(ctx, logger, pkgName, version, readCached)
 }
+
+// readMode says which cached registry.json a read takes.
+type readMode int
+
+const (
+	// readCached takes any cached copy. A registry.json doesn't change once the
+	// registry stops waiting for its pending environments, and install and exec
+	// find out it changed before that by missing an entry the lock file has.
+	readCached readMode = iota
+	// readSettled takes a cached copy unless it has pending environments and was
+	// fetched before the registry stopped adding them. The lock update command reads
+	// this way, since what it records is what the registry says now.
+	readSettled
+	// readFresh takes no cached copy. Install and exec read this way after the cached
+	// copy lacked an entry the lock file has.
+	readFresh
+)
+
+// pendingSettle is how long after Pending.Until a cached registry.json is still fetched
+// again by the lock update command. ar2 opens no pull request after Until, but one it
+// opened before can be merged a while later, and a copy fetched before that is missing
+// what the pull request adds. A day is long enough for nearly all of them.
+const pendingSettle = 24 * time.Hour
 
 // DirOf returns the directory holding the package.
 //
@@ -233,6 +284,82 @@ func (c *Client) DirOf(ctx context.Context, logger *slog.Logger, pkgName string)
 		return "", fmt.Errorf("resolve the package name: %w", slogerr.With(c.namesErr, "package_name", pkgName))
 	}
 	return "", fmt.Errorf("%w: %s", ErrNoPackageBranch, pkgName)
+}
+
+func (c *Client) get(ctx context.Context, logger *slog.Logger, pkgName, version string, mode readMode) (*Registry, error) {
+	cachePath := ""
+	if c.cache != nil {
+		// Keyed by the name that was asked for, so a file that has been read once is
+		// found again without resolving anything.
+		cachePath = c.cache.Path(c.repoOwner, c.repoName, pkgName, version)
+		if mode != readFresh {
+			if registry := c.readCache(logger, cachePath, mode); registry != nil {
+				return registry, nil
+			}
+		}
+	}
+
+	b, err := c.download(ctx, logger, pkgName, version)
+	if err != nil {
+		return nil, err
+	}
+	registry, err := parseRegistry(b)
+	if err != nil {
+		return nil, err
+	}
+
+	// Only a file that parsed is cached, so a bad response isn't kept.
+	if cachePath != "" {
+		if err := c.cache.Write(cachePath, b); err != nil {
+			// The fetch succeeded, so failing here would throw away a good
+			// answer over a copy of it.
+			slogerr.WithError(logger, err).Warn("cache registry.json", "cache_path", cachePath)
+		}
+	}
+	return registry, nil
+}
+
+// readCache is the cached registry.json at cachePath when mode takes it, or nil.
+func (c *Client) readCache(logger *slog.Logger, cachePath string, mode readMode) *Registry {
+	b := c.cache.Read(cachePath)
+	if b == nil {
+		return nil
+	}
+	registry, err := parseRegistry(b)
+	if err != nil {
+		// A cached file that doesn't parse is a copy gone wrong, and the
+		// original can be fetched again. Fetching replaces it.
+		logger.Debug("the cached registry.json is broken", "cache_path", cachePath)
+		return nil
+	}
+	if mode == readSettled && c.unsettled(registry, cachePath) {
+		logger.Debug("the cached registry.json was fetched while the registry could still add environments to it", "cache_path", cachePath)
+		return nil
+	}
+	logger.Debug("read registry.json from the cache", "cache_path", cachePath)
+	return registry
+}
+
+// unsettled says whether the cached registry.json has pending environments and was
+// fetched before the registry stopped adding them, a day after Pending.Until.
+//
+// Whether Until has passed doesn't matter: an environment added just before it, or by a
+// pull request merged after it, is missing from a copy fetched before. Once a copy is
+// fetched after that day, nothing changes the file any more, and it is kept for good like
+// any other.
+func (c *Client) unsettled(registry *Registry, cachePath string) bool {
+	if registry.Pending == nil {
+		return false
+	}
+	until, ok := registry.Pending.UntilTime()
+	if !ok {
+		return false
+	}
+	fetched, ok := c.cache.ModTime(cachePath)
+	if !ok {
+		return true
+	}
+	return fetched.Before(until.Add(pendingSettle))
 }
 
 func (c *Client) download(ctx context.Context, logger *slog.Logger, pkgName, version string) ([]byte, error) {

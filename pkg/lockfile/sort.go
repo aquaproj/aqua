@@ -1,7 +1,9 @@
 package lockfile
 
 import (
+	"bytes"
 	"cmp"
+	"encoding/json"
 	"slices"
 	"strings"
 )
@@ -106,4 +108,45 @@ func (lf *LockFile) Remove(name, version string) {
 	lf.Packages = slices.DeleteFunc(lf.Packages, func(pkg *Entry) bool {
 		return pkg.Name == name && pkg.Version == version
 	})
+}
+
+// Entries returns the entries of the package at that version.
+func (lf *LockFile) Entries(name, version string) []*Entry {
+	var entries []*Entry
+	for _, pkg := range lf.Packages {
+		if pkg.Name == name && pkg.Version == version {
+			entries = append(entries, pkg)
+		}
+	}
+	return entries
+}
+
+// Replace replaces the entries of the package at that version with entries, and says
+// whether that changed what the file says.
+func (lf *LockFile) Replace(name, version string, entries []*Entry) bool {
+	if sameEntries(lf.Entries(name, version), entries) {
+		return false
+	}
+	lf.Remove(name, version)
+	lf.Packages = append(lf.Packages, entries...)
+	return true
+}
+
+// sameEntries says whether two sets of entries are written the same, whatever their order.
+func sameEntries(a, b []*Entry) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	a = slices.Clone(a)
+	b = slices.Clone(b)
+	slices.SortFunc(a, comparePackages)
+	slices.SortFunc(b, comparePackages)
+	for i := range a {
+		x, errX := json.Marshal(a[i])
+		y, errY := json.Marshal(b[i])
+		if errX != nil || errY != nil || !bytes.Equal(x, y) {
+			return false
+		}
+	}
+	return true
 }

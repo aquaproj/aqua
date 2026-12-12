@@ -104,6 +104,11 @@ func (c *Controller) createLocked(ctx context.Context, logger *slog.Logger, cfg 
 			logger.Debug("skip a package the lock file has no entry for this environment")
 			continue
 		}
+		if entry.IsPending() {
+			// Nothing of it can have been installed.
+			logger.Debug("skip a package the registry has no build of for this environment yet")
+			continue
+		}
 		def, err := src.Locked(ctx, logger, pkg, entry)
 		if err != nil {
 			slogerr.WithError(logger, err).Error("read the package from its registry")

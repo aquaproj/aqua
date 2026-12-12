@@ -29,6 +29,7 @@ import (
 	"strings"
 
 	"github.com/aquaproj/aqua/v2/pkg/config/registry"
+	"github.com/suzuki-shunsuke/slog-error/slogerr"
 )
 
 // SchemaVersion is the version of the format aqua writes.
@@ -91,6 +92,31 @@ type Entry struct {
 	// environment, sorted. They say which package a command belongs to, and nothing
 	// about where the executable sits inside the package: that is the registry's.
 	Commands []string `json:"commands,omitempty"`
+
+	// PendingUntil says the entry is for an environment the registry has no build of
+	// yet, and until when the registry keeps checking for one, as RFC 3339. Such an
+	// entry has no checksum, and nothing can be installed from it: it is there so that
+	// the package fails on this environment with a message saying so, rather than being
+	// passed over as one with no build for it, and so that "aqua lock update" knows to
+	// resolve the version again. Its commands are those of the latest version that had
+	// a build, so that running one of them finds the package.
+	PendingUntil string `json:"pending_until,omitempty"`
+}
+
+// IsPending says whether the entry is for an environment the registry has no build of
+// yet. See PendingUntil.
+func (e *Entry) IsPending() bool {
+	return e.PendingUntil != ""
+}
+
+// PendingError is the error of using an entry the registry has no build for yet.
+func (e *Entry) PendingError() error {
+	return slogerr.With(ErrPending, //nolint:wrapcheck
+		"package_name", e.Name,
+		"package_version", e.Version,
+		"environment", e.OS+"/"+e.Arch,
+		"pending_until", e.PendingUntil,
+	)
 }
 
 // Package is everything needed to install one package on one environment.
@@ -168,6 +194,17 @@ type Package struct {
 	Minisign                   *registry.Minisign                   `json:"minisign,omitempty"`
 	Packslip                   *registry.Packslip                   `json:"packslip,omitempty"`
 	SLSAProvenance             *registry.SLSAProvenance             `json:"slsa_provenance,omitempty"`
+
+	// PendingUntil is Entry.PendingUntil: the package is for an environment the
+	// registry has no build of yet. Nothing but OS, Arch, Variants and the names of
+	// Files is set then.
+	PendingUntil string `json:"pending_until,omitempty"`
+}
+
+// IsPending says whether the package is for an environment the registry has no build of
+// yet. See Entry.PendingUntil.
+func (p *Package) IsPending() bool {
+	return p.PendingUntil != ""
 }
 
 // Registry names where the entry was resolved from. In LockFile.Registries it also
@@ -240,6 +277,7 @@ func (p *Package) Entry() *Entry {
 		Checksum:          p.Checksum,
 		ChecksumAlgorithm: p.ChecksumAlgorithm,
 		Commands:          p.commands(),
+		PendingUntil:      p.PendingUntil,
 	}
 }
 
@@ -290,6 +328,8 @@ var (
 	ErrNoCommands = errors.New(`the lock file entry has no commands. Please run "aqua lock update --force"`)
 	// ErrInvalidCommand is a command name that isn't a plain name.
 	ErrInvalidCommand = errors.New("the lock file entry has a command name that isn't a plain name")
+	// ErrPending is a package whose registry has no build for this environment yet.
+	ErrPending = errors.New(`the registry doesn't have the package for this environment yet. The registry keeps checking for it until pending_until, and "aqua lock update" adds it to the lock file once the registry has it`)
 )
 
 // Describes says whether the entry is the one for p's environment: the same os, arch,

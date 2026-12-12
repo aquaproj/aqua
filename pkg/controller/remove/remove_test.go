@@ -71,6 +71,10 @@ type fakeG2 struct {
 	asked []string
 }
 
+func (g *fakeG2) RefreshDefinitions(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string) (*g2.Resolved, error) {
+	return g.Definitions(ctx, logger, pkgName, version, supportedEnvs)
+}
+
 func (g *fakeG2) Definitions(_ context.Context, _ *slog.Logger, pkgName, version string, _ []string) (*g2.Resolved, error) {
 	g.asked = append(g.asked, pkgName+"@"+version)
 	pkgs := make([]*lockfile.Package, 0, 2)
@@ -333,5 +337,39 @@ func TestController_Remove_mixed(t *testing.T) {
 	h.assertRemoved(t)
 	if h.installer.installedAll != 0 {
 		t.Errorf("every registry was installed %d times, want none", h.installer.installedAll)
+	}
+}
+
+func pendingEntry(version, os, arch string) *lockfile.Entry {
+	return &lockfile.Entry{
+		Name: "cli/cli", Version: version, OS: os, Arch: arch,
+		Registry:     &lockfile.Registry{Type: "github_content", RepoOwner: "aquaproj", RepoName: "aqua-registry-g2"},
+		Commands:     []string{"gh"},
+		PendingUntil: "2026-12-13T23:42:00Z",
+	}
+}
+
+// An entry for this environment the registry has no build for yet has no definition to
+// read paths from, so another environment's entry is used, as for an environment the lock
+// file has no entry for.
+func TestController_Remove_lockedPackagePending(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, ghConfig("v2.1.0"), lockFile(ghEntry("v2.1.0"), pendingEntry("v2.1.0", "darwin", "arm64")), &runtime.Runtime{GOOS: "darwin", GOARCH: "arm64"})
+	if err := h.remove(t, &config.Param{Args: []string{"cli/cli"}}); err != nil {
+		t.Fatal(err)
+	}
+	h.assertRemoved(t)
+}
+
+// A version whose every entry is pending has nothing installed: nothing is read, and the
+// package isn't looked for among every registry.
+func TestController_Remove_lockedPackageOnlyPending(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, ghConfig("v2.1.0"), lockFile(pendingEntry("v2.1.0", "linux", "amd64")), linux())
+	if err := h.remove(t, &config.Param{Args: []string{"cli/cli"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.g2.asked) != 0 || h.installer.installedAll != 0 {
+		t.Errorf("read aqua-registry-g2 for %v and every registry %d times, want nothing read", h.g2.asked, h.installer.installedAll)
 	}
 }

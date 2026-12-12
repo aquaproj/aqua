@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/aquaproj/aqua/v2/pkg/checksum"
@@ -222,9 +223,11 @@ type DownloadParam struct {
 
 func (is *Installer) InstallPackages(ctx context.Context, logger *slog.Logger, param *ParamInstallPackages) error {
 	targets, failed := is.listTargets(logger, param)
-	targets, failedLocked := is.resolveLockedTargets(ctx, logger, targets, param)
+	targets, pending, failedLocked := is.resolveLockedTargets(ctx, logger, targets, param)
 	failed = failed || failedLocked
-	pkgs := targetPackages(targets)
+	// A package the registry has no build of for this machine yet gets its links, and
+	// is installed no further.
+	pkgs := targetPackages(slices.Concat(targets, pending))
 
 	if !param.SkipLink {
 		if failedCreateLinks := is.createLinks(logger, pkgs); failedCreateLinks {
@@ -254,7 +257,16 @@ func (is *Installer) InstallPackages(ctx context.Context, logger *slog.Logger, p
 		return nil
 	}
 
-	return is.installTargets(ctx, logger, targets, param)
+	if err := is.installTargets(ctx, logger, targets, param); err != nil {
+		return err
+	}
+	// The other packages are installed first, the way a package with no build for
+	// this machine doesn't stop them, but a package that can't be used yet fails the
+	// run.
+	if len(pending) > 0 {
+		return errInstallFailure
+	}
+	return nil
 }
 
 func (is *Installer) InstallPackage(ctx context.Context, logger *slog.Logger, param *ParamInstallPackage) error {

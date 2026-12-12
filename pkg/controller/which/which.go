@@ -336,7 +336,8 @@ type lockState struct {
 // as when installing.
 //
 // A package the lock file describes but not for this machine returns nothing, so the
-// search carries on to the next package.
+// search carries on to the next package. One whose entry for this machine the registry has
+// no build for yet fails the search when it has the command.
 func (c *Controller) packageInfo(ctx context.Context, logger *slog.Logger, cfgFilePath string, cfg *aqua.Config, lk *lockState, rCache *registry.Cache, rgPaths map[string]string, registries map[string]*registry.Config, exeName string, pkg *aqua.Package, checksums *checksum.Checksums) (*registry.PackageInfo, *lockfile.Package, error) {
 	if lk == nil {
 		pkgInfo, err := c.findPkgInfo(ctx, logger, cfgFilePath, cfg, rCache, rgPaths, registries, pkg, checksums)
@@ -370,6 +371,12 @@ func (c *Controller) packageInfo(ctx context.Context, logger *slog.Logger, cfgFi
 		// Nothing is returned rather than a definition without files: one without
 		// files has a command after all, the one named after the package.
 		return nil, nil, nil
+	}
+	if entry.IsPending() {
+		// The command is the package's, and the registry has no build of it for this
+		// machine yet. Moving on would run the system's command of the same name, or
+		// say there is no such command, and neither says what is going on.
+		return nil, nil, entry.PendingError() //nolint:wrapcheck
 	}
 	logger.Debug("getting a package from its registry with the checksum in the lock file")
 	def, err := lk.src.Locked(ctx, logger, pkg, entry)

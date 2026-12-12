@@ -18,7 +18,9 @@ import (
 type Args struct {
 	// Force updates entries the lock file already has. Without it they are left
 	// alone: a lock file exists to keep an answer, so re-resolving one that is
-	// already recorded would defeat it.
+	// already recorded would defeat it. The exception is an entry for an environment
+	// the registry had no build for yet, which is no answer to keep (see
+	// updateOpenEntries).
 	Force bool
 	// Packages limits the run to the named packages, each "<name>" or
 	// "<name>@<version>". Empty means every package in aqua.yaml.
@@ -263,6 +265,13 @@ func (c *Controller) updatePackage(ctx context.Context, logger *slog.Logger, lf 
 		return false, nil
 	}
 	if _, ok := stale[pkg.Registry]; !ok && !args.Force && lf.Has(pkg.Name, pkg.Version) {
+		// An entry the registry had no build for when it was written is resolved
+		// again, so that the build added since gets into the lock file. That is
+		// the only change a run without --force makes to a package the lock file
+		// has.
+		if hasOpenEntries(lf, rgsts.Config(), pkg) {
+			return c.updateOpenEntries(ctx, logger, lf, rgsts, pkg)
+		}
 		return false, nil
 	}
 

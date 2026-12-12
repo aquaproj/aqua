@@ -21,14 +21,25 @@ import (
 )
 
 // fakeG2 answers with the definitions it holds, the way aqua-registry-g2 serves a
-// registry.json, and remembers what it was asked for.
+// registry.json, and remembers what it was asked for. fresh, when set, is what the
+// registry holds now, which a read without the cache gets instead.
 type fakeG2 struct {
-	pkgs  []*lockfile.Package
-	asked []string
+	pkgs      []*lockfile.Package
+	fresh     []*lockfile.Package
+	asked     []string
+	refreshed []string
 }
 
 func (g *fakeG2) Definitions(_ context.Context, _ *slog.Logger, pkgName, version string, _ []string) (*g2.Resolved, error) {
 	g.asked = append(g.asked, pkgName+"@"+version)
+	return &g2.Resolved{Packages: g.pkgs}, nil
+}
+
+func (g *fakeG2) RefreshDefinitions(_ context.Context, _ *slog.Logger, pkgName, version string, _ []string) (*g2.Resolved, error) {
+	g.refreshed = append(g.refreshed, pkgName+"@"+version)
+	if g.fresh != nil {
+		return &g2.Resolved{Packages: g.fresh}, nil
+	}
 	return &g2.Resolved{Packages: g.pkgs}, nil
 }
 
@@ -677,6 +688,10 @@ func (g *templateG2) Resolve(ctx context.Context, logger *slog.Logger, pkgName, 
 	return g.Definitions(ctx, logger, pkgName, version, supportedEnvs)
 }
 
+func (g *templateG2) RefreshDefinitions(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string) (*g2.Resolved, error) {
+	return g.Definitions(ctx, logger, pkgName, version, supportedEnvs)
+}
+
 func (g *templateG2) Definitions(_ context.Context, _ *slog.Logger, pkgName, version string, supportedEnvs []string) (*g2.Resolved, error) {
 	g.envs = append(g.envs, supportedEnvs)
 	pkg := g2Package("", "gh_linux_amd64.tar.gz", "")
@@ -723,5 +738,64 @@ func TestLocked_template(t *testing.T) {
 	}
 	if got.Checksum != "aaa" || got.ChecksumAlgorithm != "sha256" {
 		t.Errorf("the checksum is %s:%s, want the lock file's", got.ChecksumAlgorithm, got.Checksum)
+	}
+}
+
+// An entry the registry has no build for yet fails without reading the registry.
+func TestLocked_pendingEntry(t *testing.T) {
+	t.Parallel()
+	g2 := &fakeG2{}
+	rgsts := lockresolve.NewRegistries(&fakeInstaller{}, standardConfig(), "aqua.yaml", &lockfile.LockFile{})
+	entry := ghEntry()
+	entry.Checksum = ""
+	entry.PendingUntil = "2026-12-13T23:42:00Z"
+	if _, err := locked(t, g2, rgsts, standardPkg(), entry); !errors.Is(err, lockfile.ErrPending) {
+		t.Errorf("got %v, want lockfile.ErrPending", err)
+	}
+	if len(g2.asked) != 0 || len(g2.refreshed) != 0 {
+		t.Errorf("the registry was read: %v %v", g2.asked, g2.refreshed)
+	}
+}
+
+// A cached registry.json still waiting for the environment the lock file has an entry for
+// is fetched again once, and the entry is installed from what the registry has now. A
+// pending definition doesn't stand for the entry.
+func TestLocked_pendingRefreshed(t *testing.T) {
+	t.Parallel()
+	waiting := &lockfile.Package{
+		Name: "cli/cli", Version: "v2.1.0", OS: "linux", Arch: "amd64",
+		PendingUntil: "2026-12-13T23:42:00Z", Files: []*lockfile.File{{Name: "gh"}},
+	}
+	g2 := &fakeG2{
+		pkgs:  []*lockfile.Package{waiting},
+		fresh: []*lockfile.Package{g2Package("", "gh_linux_amd64.tar.gz", "aaa")},
+	}
+	rgsts := lockresolve.NewRegistries(&fakeInstaller{}, standardConfig(), "aqua.yaml", &lockfile.LockFile{})
+	got, err := locked(t, g2, rgsts, standardPkg(), ghEntry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Asset != "gh_linux_amd64.tar.gz" {
+		t.Errorf("the asset is %q, want the one fetched again", got.Asset)
+	}
+	if len(g2.refreshed) != 1 {
+		t.Errorf("fetched again %d times, want 1", len(g2.refreshed))
+	}
+}
+
+// A registry still without the entry after fetching it again doesn't have it.
+func TestLocked_pendingNotRefreshed(t *testing.T) {
+	t.Parallel()
+	waiting := &lockfile.Package{
+		Name: "cli/cli", Version: "v2.1.0", OS: "linux", Arch: "amd64",
+		PendingUntil: "2026-12-13T23:42:00Z", Files: []*lockfile.File{{Name: "gh"}},
+	}
+	g2 := &fakeG2{pkgs: []*lockfile.Package{waiting}}
+	rgsts := lockresolve.NewRegistries(&fakeInstaller{}, standardConfig(), "aqua.yaml", &lockfile.LockFile{})
+	if _, err := locked(t, g2, rgsts, standardPkg(), ghEntry()); !errors.Is(err, lockresolve.ErrNotInRegistry) {
+		t.Errorf("got %v, want ErrNotInRegistry", err)
+	}
+	if len(g2.refreshed) != 1 {
+		t.Errorf("fetched again %d times, want 1", len(g2.refreshed))
 	}
 }
