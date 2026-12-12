@@ -81,7 +81,8 @@ type PendingEnvironment struct {
 	// Commands are the names of the commands the entry of From has. They are what lets
 	// aqua tell which package a command belongs to before the entry exists, so that
 	// running the command says the build isn't there yet rather than that there is no
-	// such command.
+	// such command. Empty means what an asset without files means: one command, named
+	// after the package.
 	Commands []string `json:"commands,omitempty"`
 }
 
