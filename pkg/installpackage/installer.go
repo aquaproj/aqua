@@ -225,14 +225,14 @@ func (is *Installer) InstallPackages(ctx context.Context, logger *slog.Logger, p
 		logger.Debug("skip downloading the package",
 			"only_link", true)
 		if failed {
-			return errInstallFailure
+			return ErrPrepareFailure
 		}
 		return nil
 	}
 
 	if len(pkgs) == 0 {
 		if failed {
-			return errInstallFailure
+			return ErrPrepareFailure
 		}
 		return nil
 	}
@@ -266,6 +266,11 @@ func (is *Installer) InstallPackages(ctx context.Context, logger *slog.Logger, p
 	}
 	if err := eg.Wait(); err != nil {
 		return errInstallFailure
+	}
+	// A package that failed before being installed doesn't stop the others, but fails
+	// the run once they are installed.
+	if failed {
+		return ErrPrepareFailure
 	}
 	return nil
 }
