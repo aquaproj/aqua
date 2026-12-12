@@ -10,6 +10,7 @@ import (
 	"context"
 	"github.com/aquaproj/aqua/v2/pkg/cargo"
 	"github.com/aquaproj/aqua/v2/pkg/checksum"
+	"github.com/aquaproj/aqua/v2/pkg/checksumgetter"
 	"github.com/aquaproj/aqua/v2/pkg/config"
 	"github.com/aquaproj/aqua/v2/pkg/config-finder"
 	"github.com/aquaproj/aqua/v2/pkg/config-reader"
@@ -17,6 +18,7 @@ import (
 	"github.com/aquaproj/aqua/v2/pkg/controller/cp"
 	"github.com/aquaproj/aqua/v2/pkg/controller/denypolicy"
 	"github.com/aquaproj/aqua/v2/pkg/controller/exec"
+	"github.com/aquaproj/aqua/v2/pkg/controller/fixcmd"
 	"github.com/aquaproj/aqua/v2/pkg/controller/generate"
 	"github.com/aquaproj/aqua/v2/pkg/controller/generate-registry"
 	"github.com/aquaproj/aqua/v2/pkg/controller/generate/output"
@@ -25,6 +27,8 @@ import (
 	"github.com/aquaproj/aqua/v2/pkg/controller/initpolicy"
 	"github.com/aquaproj/aqua/v2/pkg/controller/install"
 	"github.com/aquaproj/aqua/v2/pkg/controller/list"
+	"github.com/aquaproj/aqua/v2/pkg/controller/lockupdate"
+	"github.com/aquaproj/aqua/v2/pkg/controller/migrate"
 	"github.com/aquaproj/aqua/v2/pkg/controller/remove"
 	"github.com/aquaproj/aqua/v2/pkg/controller/update"
 	"github.com/aquaproj/aqua/v2/pkg/controller/updateaqua"
@@ -35,11 +39,13 @@ import (
 	"github.com/aquaproj/aqua/v2/pkg/cosign"
 	"github.com/aquaproj/aqua/v2/pkg/download"
 	"github.com/aquaproj/aqua/v2/pkg/fuzzyfinder"
+	"github.com/aquaproj/aqua/v2/pkg/g2"
 	"github.com/aquaproj/aqua/v2/pkg/ghattestation"
 	"github.com/aquaproj/aqua/v2/pkg/github"
 	"github.com/aquaproj/aqua/v2/pkg/install-registry"
 	"github.com/aquaproj/aqua/v2/pkg/installpackage"
 	"github.com/aquaproj/aqua/v2/pkg/link"
+	"github.com/aquaproj/aqua/v2/pkg/lockresolve"
 	"github.com/aquaproj/aqua/v2/pkg/minisign"
 	"github.com/aquaproj/aqua/v2/pkg/osexec"
 	"github.com/aquaproj/aqua/v2/pkg/packslip"
@@ -52,6 +58,7 @@ import (
 	"github.com/aquaproj/aqua/v2/pkg/versiongetter/forge/gitea"
 	"github.com/aquaproj/aqua/v2/pkg/versiongetter/forge/gitlab"
 	"github.com/aquaproj/aqua/v2/pkg/versiongetter/goproxy"
+	"github.com/google/wire"
 	"github.com/suzuki-shunsuke/go-osenv/osenv"
 	"io"
 	"log/slog"
@@ -131,7 +138,15 @@ func InitializeGenerateCommandController(ctx context.Context, logger *slog.Logge
 	goproxyClient := goproxy.New(httpClient)
 	goGetter := versiongetter.NewGoGetter(goproxyClient)
 	generalVersionGetter := versiongetter.NewGeneralVersionGetter(cargoVersionGetter, gitHubTagVersionGetter, gitHubReleaseVersionGetter, forgeReleaseVersionGetter, goGetter)
-	fuzzyGetter := versiongetter.NewFuzzy(fuzzyfinderFinder, generalVersionGetter)
+	v2, err := github.NewGit(ctx, logger)
+	if err != nil {
+		return nil, err
+	}
+	cache := g2.NewCache(param)
+	g2Client := g2.NewDefault(gitHubContentFileDownloader, cache)
+	versionLister := g2.NewDefaultVersionLister(v2, g2Client)
+	g2VersionGetter := versiongetter.NewG2(versionLister, g2Client)
+	fuzzyGetter := versiongetter.NewFuzzy(fuzzyfinderFinder, generalVersionGetter, g2VersionGetter)
 	controller := generate.New(configFinder, configReader, installer, v, fuzzyfinderFinder, fuzzyGetter)
 	return controller, nil
 }
@@ -179,7 +194,9 @@ func InitializeInstallCommandController(ctx context.Context, logger *slog.Logger
 	configFinderImpl := policy.NewConfigFinder()
 	configReaderImpl := policy.NewConfigReader()
 	policyReader := policy.NewReader(validatorImpl, configFinderImpl, configReaderImpl)
-	controller := install.New(param, configFinder, configReader, installer, installpackageInstaller, rt, policyReader)
+	cache := g2.NewCache(param)
+	g2Client := g2.NewDefault(gitHubContentFileDownloader, cache)
+	controller := install.New(param, configFinder, configReader, installer, installpackageInstaller, rt, policyReader, g2Client)
 	return controller, nil
 }
 
@@ -200,7 +217,9 @@ func InitializeWhichCommandController(ctx context.Context, logger *slog.Logger, 
 	installer := registry.New(param, gitHubContentFileDownloader, rt, verifier, slsaVerifier)
 	osEnv := osenv.New()
 	linker := link.New()
-	controller := which.New(param, configFinder, configReader, installer, rt, osEnv, linker)
+	cache := g2.NewCache(param)
+	client := g2.NewDefault(gitHubContentFileDownloader, cache)
+	controller := which.New(param, configFinder, configReader, installer, rt, osEnv, linker, client)
 	return controller, nil
 }
 
@@ -244,7 +263,9 @@ func InitializeExecCommandController(ctx context.Context, logger *slog.Logger, p
 	gitHubContentFileDownloader := download.NewGitHubContentFileDownloader(v, httpDownloader)
 	registryInstaller := registry.New(param, gitHubContentFileDownloader, rt, verifier, slsaVerifier)
 	osEnv := osenv.New()
-	controller := which.New(param, configFinder, configReader, registryInstaller, rt, osEnv, linker)
+	cache := g2.NewCache(param)
+	g2Client := g2.NewDefault(gitHubContentFileDownloader, cache)
+	controller := which.New(param, configFinder, configReader, registryInstaller, rt, osEnv, linker, g2Client)
 	validatorImpl := policy.NewValidator(param)
 	configFinderImpl := policy.NewConfigFinder()
 	configReaderImpl := policy.NewConfigReader()
@@ -332,12 +353,14 @@ func InitializeCopyCommandController(ctx context.Context, logger *slog.Logger, p
 	gitHubContentFileDownloader := download.NewGitHubContentFileDownloader(v, httpDownloader)
 	registryInstaller := registry.New(param, gitHubContentFileDownloader, rt, verifier, slsaVerifier)
 	osEnv := osenv.New()
-	controller := which.New(param, configFinder, configReader, registryInstaller, rt, osEnv, linker)
+	cache := g2.NewCache(param)
+	g2Client := g2.NewDefault(gitHubContentFileDownloader, cache)
+	controller := which.New(param, configFinder, configReader, registryInstaller, rt, osEnv, linker, g2Client)
 	validatorImpl := policy.NewValidator(param)
 	configFinderImpl := policy.NewConfigFinder()
 	configReaderImpl := policy.NewConfigReader()
 	policyReader := policy.NewReader(validatorImpl, configFinderImpl, configReaderImpl)
-	installController := install.New(param, configFinder, configReader, registryInstaller, installer, rt, policyReader)
+	installController := install.New(param, configFinder, configReader, registryInstaller, installer, rt, policyReader, g2Client)
 	cpController := cp.New(param, installer, rt, controller, installController, policyReader)
 	return cpController, nil
 }
@@ -381,7 +404,8 @@ func InitializeUpdateChecksumCommandController(ctx context.Context, logger *slog
 	cargoPackageInstallerImpl := installpackage.NewCargoPackageInstallerImpl(executor)
 	client := vacuum.New(param)
 	installpackageInstaller := installpackage.New(param, downloader, rt, linker, checksumDownloaderImpl, calculator, unarchiver, verifier, slsaVerifier, minisignVerifier, packslipVerifier, ghattestationVerifier, goInstallInstallerImpl, goBuildInstallerImpl, cargoPackageInstallerImpl, client)
-	controller := updatechecksum.New(param, configFinder, configReader, installer, rt, checksumDownloaderImpl, downloader, gitHubContentFileDownloader, installpackageInstaller)
+	getter := checksumgetter.New(checksumDownloaderImpl, downloader, installpackageInstaller)
+	controller := updatechecksum.New(param, configFinder, configReader, installer, rt, getter, gitHubContentFileDownloader)
 	return controller, nil
 }
 
@@ -411,10 +435,18 @@ func InitializeUpdateCommandController(ctx context.Context, logger *slog.Logger,
 	goproxyClient := goproxy.New(httpClient)
 	goGetter := versiongetter.NewGoGetter(goproxyClient)
 	generalVersionGetter := versiongetter.NewGeneralVersionGetter(cargoVersionGetter, gitHubTagVersionGetter, gitHubReleaseVersionGetter, forgeReleaseVersionGetter, goGetter)
-	fuzzyGetter := versiongetter.NewFuzzy(fuzzyfinderFinder, generalVersionGetter)
+	v2, err := github.NewGit(ctx, logger)
+	if err != nil {
+		return nil, err
+	}
+	cache := g2.NewCache(param)
+	g2Client := g2.NewDefault(gitHubContentFileDownloader, cache)
+	versionLister := g2.NewDefaultVersionLister(v2, g2Client)
+	g2VersionGetter := versiongetter.NewG2(versionLister, g2Client)
+	fuzzyGetter := versiongetter.NewFuzzy(fuzzyfinderFinder, generalVersionGetter, g2VersionGetter)
 	osEnv := osenv.New()
 	linker := link.New()
-	controller := which.New(param, configFinder, configReader, installer, rt, osEnv, linker)
+	controller := which.New(param, configFinder, configReader, installer, rt, osEnv, linker, g2Client)
 	updateController := update.New(param, v, configFinder, configReader, installer, rt, fuzzyGetter, fuzzyfinderFinder, controller)
 	return updateController, nil
 }
@@ -457,9 +489,11 @@ func InitializeRemoveCommandController(ctx context.Context, logger *slog.Logger,
 	fuzzyfinderFinder := fuzzyfinder.New()
 	osEnv := osenv.New()
 	linker := link.New()
-	controller := which.New(param, configFinder, configReader, installer, rt, osEnv, linker)
-	client := vacuum.New(param)
-	removeController := remove.New(param, target, rt, configFinder, configReader, installer, fuzzyfinderFinder, controller, client)
+	cache := g2.NewCache(param)
+	client := g2.NewDefault(gitHubContentFileDownloader, cache)
+	controller := which.New(param, configFinder, configReader, installer, rt, osEnv, linker, client)
+	vacuumClient := vacuum.New(param)
+	removeController := remove.New(param, target, rt, configFinder, configReader, installer, fuzzyfinderFinder, controller, vacuumClient, client)
 	return removeController, nil
 }
 
@@ -485,6 +519,82 @@ func InitializeVacuumInitCommandController(ctx context.Context, logger *slog.Log
 	executorImpl := slsa.NewExecutor(executor, param)
 	slsaVerifier := slsa.New(downloader, executorImpl)
 	installer := registry.New(param, gitHubContentFileDownloader, rt, verifier, slsaVerifier)
-	controller := initialize.New(param, rt, client, configFinder, configReader, installer)
+	cache := g2.NewCache(param)
+	g2Client := g2.NewDefault(gitHubContentFileDownloader, cache)
+	controller := initialize.New(param, rt, client, configFinder, configReader, installer, g2Client)
 	return controller, nil
 }
+
+func InitializeLockUpdateCommandController(ctx context.Context, logger *slog.Logger, param *config.Param, httpClient *http.Client, rt *runtime.Runtime) (*lockupdate.Controller, error) {
+	configFinder := finder.NewConfigFinder()
+	configReader := reader.New(param)
+	v, err := github.New(ctx, logger)
+	if err != nil {
+		return nil, err
+	}
+	httpDownloader := download.NewHTTPDownloader(logger, httpClient)
+	gitHubContentFileDownloader := download.NewGitHubContentFileDownloader(v, httpDownloader)
+	executor := osexec.New()
+	downloader := download.NewDownloader(v, httpDownloader)
+	verifier := cosign.NewVerifier(executor, downloader, param)
+	executorImpl := slsa.NewExecutor(executor, param)
+	slsaVerifier := slsa.New(downloader, executorImpl)
+	installer := registry.New(param, gitHubContentFileDownloader, rt, verifier, slsaVerifier)
+	checksumDownloaderImpl := download.NewChecksumDownloader(v, rt, httpDownloader)
+	linker := link.New()
+	calculator := checksum.NewCalculator()
+	unarchiver := unarchive.New(executor)
+	minisignExecutorImpl, err := minisign.NewExecutor(logger, executor, param)
+	if err != nil {
+		return nil, err
+	}
+	minisignVerifier := minisign.New(downloader, minisignExecutorImpl)
+	packslipExecutorImpl, err := packslip.NewExecutor(logger, executor, param)
+	if err != nil {
+		return nil, err
+	}
+	packslipVerifier := packslip.New(downloader, packslipExecutorImpl)
+	ghattestationExecutorImpl, err := ghattestation.NewExecutor(executor, param)
+	if err != nil {
+		return nil, err
+	}
+	ghattestationVerifier := ghattestation.New(ghattestationExecutorImpl)
+	goInstallInstallerImpl := installpackage.NewGoInstallInstallerImpl(executor)
+	goBuildInstallerImpl := installpackage.NewGoBuildInstallerImpl(executor)
+	cargoPackageInstallerImpl := installpackage.NewCargoPackageInstallerImpl(executor)
+	client := vacuum.New(param)
+	installpackageInstaller := installpackage.New(param, downloader, rt, linker, checksumDownloaderImpl, calculator, unarchiver, verifier, slsaVerifier, minisignVerifier, packslipVerifier, ghattestationVerifier, goInstallInstallerImpl, goBuildInstallerImpl, cargoPackageInstallerImpl, client)
+	getter := checksumgetter.New(checksumDownloaderImpl, downloader, installpackageInstaller)
+	cache := g2.NewCache(param)
+	g2Client := g2.NewDefault(gitHubContentFileDownloader, cache)
+	controller := lockupdate.New(configFinder, configReader, installer, v, getter, g2Client)
+	return controller, nil
+}
+
+func InitializeFixCommandController(ctx context.Context, logger *slog.Logger, param *config.Param, httpClient *http.Client) (*fixcmd.Controller, error) {
+	configFinder := finder.NewConfigFinder()
+	configReader := reader.New(param)
+	v, err := github.New(ctx, logger)
+	if err != nil {
+		return nil, err
+	}
+	httpDownloader := download.NewHTTPDownloader(logger, httpClient)
+	gitHubContentFileDownloader := download.NewGitHubContentFileDownloader(v, httpDownloader)
+	cache := g2.NewCache(param)
+	client := g2.NewDefault(gitHubContentFileDownloader, cache)
+	controller := fixcmd.New(configFinder, configReader, client)
+	return controller, nil
+}
+
+func InitializeMigrateCommandController(ctx context.Context, logger *slog.Logger, param *config.Param) (*migrate.Controller, error) {
+	configFinder := finder.NewConfigFinder()
+	configReader := reader.New(param)
+	controller := migrate.New(configFinder, configReader)
+	return controller, nil
+}
+
+// wire.go:
+
+// g2LockSet reads the definitions of locked packages of the standard registry from
+// aqua-registry-g2.
+var g2LockSet = wire.NewSet(g2.NewDefault, wire.Bind(new(lockresolve.G2), new(*g2.Client)), g2.NewCache)

@@ -51,6 +51,35 @@ func Test_Exclude(t *testing.T) { //nolint:funlen
 			exp:       true,
 		},
 		{
+			name:      "slsa provenance",
+			pkgName:   "kubernetes-sigs/zeitgeist",
+			assetName: "zeitgeist.intoto.json",
+			exp:       true,
+		},
+		{
+			name:      "an sbom ending in sbom.json",
+			pkgName:   "kubernetes-sigs/kubebuilder",
+			assetName: "kubebuilder_4.16.0_linux_amd64.cyclonedx.sbom.json",
+			exp:       true,
+		},
+		{
+			name:      "a yaml manifest",
+			pkgName:   "foo/foo",
+			assetName: "foo-install.yaml",
+			exp:       true,
+		},
+		{
+			name:      "a sigstore bundle stays for the cosign inference",
+			pkgName:   "foo/foo",
+			assetName: "foo_linux_amd64.tar.gz.sigstore.json",
+		},
+		{
+			name:      "a vs code extension",
+			pkgName:   "ubugeeei-prod/vize",
+			assetName: "vize-linux-x64.vsix",
+			exp:       true,
+		},
+		{
 			name:      "the binary beside an sbom",
 			pkgName:   "regclient/regclient/regctl",
 			assetName: "regctl-windows-amd64.exe",
@@ -65,6 +94,20 @@ func Test_Exclude(t *testing.T) { //nolint:funlen
 			name:      "arm32",
 			pkgName:   "XTLS/Xray-core",
 			assetName: "Xray-linux-arm32-v5.zip",
+			exp:       true,
+		},
+		{
+			// Spelled powerpc64le rather than ppc64le, it was taken for linux/amd64.
+			name:      "powerpc64le",
+			pkgName:   "microsoft/ripgrep-prebuilt",
+			assetName: "ripgrep-v13.0.0-4-powerpc64le-unknown-linux-gnu.tar.gz",
+			exp:       true,
+		},
+		{
+			// A 32-bit macOS build, which Rosetta 2 can't run.
+			name:      "i686",
+			pkgName:   "XAMPPRocky/tokei",
+			assetName: "tokei-i686-apple-darwin.tar.gz",
 			exp:       true,
 		},
 		{

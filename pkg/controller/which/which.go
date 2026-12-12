@@ -10,6 +10,9 @@ import (
 	"github.com/aquaproj/aqua/v2/pkg/config"
 	"github.com/aquaproj/aqua/v2/pkg/config/aqua"
 	"github.com/aquaproj/aqua/v2/pkg/config/registry"
+	"github.com/aquaproj/aqua/v2/pkg/installpackage"
+	"github.com/aquaproj/aqua/v2/pkg/lockfile"
+	"github.com/aquaproj/aqua/v2/pkg/lockresolve"
 	"github.com/aquaproj/aqua/v2/pkg/osfile"
 	"github.com/suzuki-shunsuke/slog-error/slogerr"
 )
@@ -21,6 +24,11 @@ type FindResult struct {
 	ExePath        string
 	ConfigFilePath string
 	EnableChecksum bool
+	// Locked says the package came from the lock file, and Checksum is what the lock
+	// file recorded for it. Installing the package has to verify the download
+	// against it, the same as "aqua install" does.
+	Locked   bool
+	Checksum *checksum.Checksum
 }
 
 // Which finds the command.
@@ -141,6 +149,18 @@ func (c *Controller) findExecFile(ctx context.Context, logger *slog.Logger, para
 	}
 	defer updateChecksum()
 
+	lf, err := lockfile.ReadFile(filepath.Join(filepath.Dir(cfgFilePath), lockfile.FileName))
+	if err != nil {
+		return nil, false, err //nolint:wrapcheck
+	}
+	var lk *lockState
+	if lf != nil {
+		lk = &lockState{
+			lf:  lf,
+			src: lockresolve.NewSource(c.g2, lockresolve.NewRegistries(c.registryInstaller, cfg, cfgFilePath, lf)),
+		}
+	}
+
 	logger.Debug("reading registry cache")
 	registryCache, err := registry.NewCache(param.RootDir, cfgFilePath)
 	if err != nil {
@@ -163,13 +183,13 @@ func (c *Controller) findExecFile(ctx context.Context, logger *slog.Logger, para
 		}
 	}()
 
-	return c.findExecFileFromPkgs(ctx, logger, cfgFilePath, cfg, registryCache, rgPaths, registries, exeName, checksums)
+	return c.findExecFileFromPkgs(ctx, logger, cfgFilePath, cfg, lk, registryCache, rgPaths, registries, exeName, checksums)
 }
 
-func (c *Controller) findExecFileFromPkgs(ctx context.Context, logger *slog.Logger, cfgFilePath string, cfg *aqua.Config, rCache *registry.Cache, rgPaths map[string]string, registries map[string]*registry.Config, exeName string, checksums *checksum.Checksums) (*FindResult, bool, error) {
+func (c *Controller) findExecFileFromPkgs(ctx context.Context, logger *slog.Logger, cfgFilePath string, cfg *aqua.Config, lk *lockState, rCache *registry.Cache, rgPaths map[string]string, registries map[string]*registry.Config, exeName string, checksums *checksum.Checksums) (*FindResult, bool, error) {
 	var fallback *FindResult
 	for _, pkg := range cfg.Packages {
-		findResult, exact, err := c.findExecFileFromPkg(ctx, logger, cfgFilePath, cfg, rCache, rgPaths, registries, exeName, pkg, checksums)
+		findResult, exact, err := c.findExecFileFromPkg(ctx, logger, cfgFilePath, cfg, lk, rCache, rgPaths, registries, exeName, pkg, checksums)
 		if err != nil {
 			return nil, false, err
 		}
@@ -219,7 +239,7 @@ func (c *Controller) setRegistryCacheKeys(cfg *aqua.Config, cfgFilePath string, 
 	return nil
 }
 
-func (c *Controller) findExecFileFromPkg(ctx context.Context, logger *slog.Logger, cfgFilePath string, cfg *aqua.Config, rCache *registry.Cache, rgPaths map[string]string, registries map[string]*registry.Config, exeName string, pkg *aqua.Package, checksums *checksum.Checksums) (*FindResult, bool, error) { //nolint:cyclop
+func (c *Controller) findExecFileFromPkg(ctx context.Context, logger *slog.Logger, cfgFilePath string, cfg *aqua.Config, lk *lockState, rCache *registry.Cache, rgPaths map[string]string, registries map[string]*registry.Config, exeName string, pkg *aqua.Package, checksums *checksum.Checksums) (*FindResult, bool, error) { //nolint:cyclop
 	if pkg.Registry == "" || pkg.Name == "" {
 		logger.Debug("ignore a package because the package name or package registry name is empty")
 		return nil, false, nil
@@ -228,13 +248,24 @@ func (c *Controller) findExecFileFromPkg(ctx context.Context, logger *slog.Logge
 		"registry_name", pkg.Registry,
 		"package_name", pkg.Name,
 	)
-	pkgInfo, err := c.findPkgInfo(ctx, logger, cfgFilePath, cfg, rCache, rgPaths, registries, pkg, checksums)
+	pkgInfo, def, err := c.packageInfo(ctx, logger, cfgFilePath, cfg, lk, rCache, rgPaths, registries, exeName, pkg, checksums)
 	if err != nil {
 		return nil, false, err
 	}
 
+	// Nothing to look at: the registry doesn't have the package, which findPkgInfo
+	// has already said; or it has no build for this machine; or the lock file says it
+	// doesn't have the command. The last two are not worth saying.
 	if pkgInfo == nil {
-		logger.Warn("package isn't found")
+		logger.Debug("the package doesn't provide the command")
+		return nil, false, nil
+	}
+
+	locked, err := c.lockedTarget(pkg, def, cfg)
+	if err != nil {
+		// Passed over like an entry whose commands can't be used: one entry that
+		// can't be installed mustn't stop the commands of the other packages.
+		slogerr.WithError(logger, err).Warn("skip a package whose lock file entry can't be used")
 		return nil, false, nil
 	}
 
@@ -260,7 +291,7 @@ func (c *Controller) findExecFileFromPkg(ctx context.Context, logger *slog.Logge
 
 	var fallback *FindResult
 	for _, file := range pkgInfo.GetFiles() {
-		findResult, exact, err := c.findExecFileFromFile(logger, exeName, pkg, pkgInfo, file)
+		findResult, exact, err := c.findExecFileFromFile(logger, exeName, pkg, pkgInfo, file, locked)
 		if err != nil {
 			return nil, false, err
 		}
@@ -272,6 +303,87 @@ func (c *Controller) findExecFileFromPkg(ctx context.Context, logger *slog.Logge
 		}
 	}
 	return fallback, false, nil
+}
+
+// lockedTarget is what installing a package from the lock file takes, with the checksum
+// the download has to match, or nil for a package that didn't come from the lock file.
+func (c *Controller) lockedTarget(pkg *aqua.Package, def *lockfile.Package, cfg *aqua.Config) (*installpackage.Target, error) {
+	if def == nil {
+		return nil, nil //nolint:nilnil
+	}
+	return installpackage.NewTarget(pkg, def, cfg.Registries[pkg.Registry], c.runtime) //nolint:wrapcheck
+}
+
+// lockState is the lock file of the configuration being searched, and where the
+// definitions of its packages are read from.
+type lockState struct {
+	lf  *lockfile.LockFile
+	src *lockresolve.Source
+}
+
+// packageInfo returns the package definition, and with a lock file also the definition
+// it was read as.
+//
+// With a lock file, which package a command belongs to is the lock file's answer: an
+// entry records the commands of its package, so a package that doesn't have the command
+// is passed over without reading its registry. That is what keeps a private registry
+// from being read to run a command from a public one. Where the package is downloaded
+// from is never the lock file's answer, so the package that has the command is read from
+// its registry, with the checksum the lock file recorded.
+//
+// Where a lock file exists, it is the only source of which packages there are: a package
+// missing from it is an error rather than something to look up in a registry, the same
+// as when installing.
+//
+// A package the lock file describes but not for this machine returns nothing, so the
+// search carries on to the next package. One whose entry for this machine the registry has
+// no build for yet fails the search when it has the command.
+func (c *Controller) packageInfo(ctx context.Context, logger *slog.Logger, cfgFilePath string, cfg *aqua.Config, lk *lockState, rCache *registry.Cache, rgPaths map[string]string, registries map[string]*registry.Config, exeName string, pkg *aqua.Package, checksums *checksum.Checksums) (*registry.PackageInfo, *lockfile.Package, error) {
+	if lk == nil {
+		pkgInfo, err := c.findPkgInfo(ctx, logger, cfgFilePath, cfg, rCache, rgPaths, registries, pkg, checksums)
+		return pkgInfo, nil, err
+	}
+	entry := lk.lf.Find(pkg.Name, pkg.Version, c.runtime)
+	if entry == nil {
+		// Entries for the package but none for this machine means it has no build
+		// here, which is what supported_envs says and what aqua passes over: the
+		// command simply isn't provided, and the search moves on. No entries at all
+		// means the lock file doesn't know the package, which is a file to bring up
+		// to date.
+		if lk.lf.Has(pkg.Name, pkg.Version) {
+			logger.Debug("the package isn't supported on this environment")
+			return nil, nil, nil
+		}
+		return nil, nil, slogerr.With(errNotInLockFile, //nolint:wrapcheck
+			"package_name", pkg.Name,
+			"package_version", pkg.Version,
+		)
+	}
+	if err := entry.CheckCommands(); err != nil {
+		// The package is passed over rather than failing the search: every command
+		// run through aqua-proxy searches every package, and one entry that can't be
+		// used mustn't stop the commands of the others.
+		slogerr.WithError(logger, err).Warn("skip a package whose lock file entry can't be used")
+		return nil, nil, nil
+	}
+	if !installpackage.CommandsPackageInfo(pkg.Name, entry).MaybeHasCommand(exeName) && !pkg.HasCommandAlias(exeName) {
+		// The registry isn't read for a package that doesn't have the command.
+		// Nothing is returned rather than a definition without files: one without
+		// files has a command after all, the one named after the package.
+		return nil, nil, nil
+	}
+	if entry.IsPending() {
+		// The command is the package's, and the registry has no build of it for this
+		// machine yet. Moving on would run the system's command of the same name, or
+		// say there is no such command, and neither says what is going on.
+		return nil, nil, entry.PendingError() //nolint:wrapcheck
+	}
+	logger.Debug("getting a package from its registry with the checksum in the lock file")
+	def, err := lk.src.Locked(ctx, logger, pkg, entry)
+	if err != nil {
+		return nil, nil, err //nolint:wrapcheck
+	}
+	return def.PackageInfo(), def, nil
 }
 
 func (c *Controller) findPkgInfo(ctx context.Context, logger *slog.Logger, cfgFilePath string, cfg *aqua.Config, rCache *registry.Cache, rgPaths map[string]string, registries map[string]*registry.Config, pkg *aqua.Package, checksums *checksum.Checksums) (*registry.PackageInfo, error) { //nolint:cyclop,funlen
@@ -294,7 +406,11 @@ func (c *Controller) findPkgInfo(ctx context.Context, logger *slog.Logger, cfgFi
 			rc = a
 			registries[pkg.Registry] = rc
 		}
-		return rc.Package(logger, pkg.Name), nil
+		pkgInfo := rc.Package(logger, pkg.Name)
+		if pkgInfo == nil {
+			logger.Warn("package isn't found")
+		}
+		return pkgInfo, nil
 	}
 	rgPath, ok := rgPaths[pkg.Registry]
 	if !ok {
@@ -331,7 +447,9 @@ func (c *Controller) findPkgInfo(ctx context.Context, logger *slog.Logger, cfgFi
 	return pkgInfo, nil
 }
 
-func (c *Controller) findExecFileFromFile(logger *slog.Logger, exeName string, pkg *aqua.Package, pkgInfo *registry.PackageInfo, file *registry.File) (*FindResult, bool, error) {
+// findExecFileFromFile matches the command against one file of the package. locked is the
+// package as the lock file has it, or nil.
+func (c *Controller) findExecFileFromFile(logger *slog.Logger, exeName string, pkg *aqua.Package, pkgInfo *registry.PackageInfo, file *registry.File, locked *installpackage.Target) (*FindResult, bool, error) {
 	m := matchCommand(file.Name, exeName)
 	for _, alias := range pkg.CommandAliases {
 		if file.Name != alias.Command {
@@ -348,6 +466,12 @@ func (c *Controller) findExecFileFromFile(logger *slog.Logger, exeName string, p
 			PackageInfo: pkgInfo,
 		},
 		File: file,
+	}
+	if locked != nil {
+		// The package came from the lock file, so the download has to match the
+		// checksum it recorded.
+		findResult.Locked = true
+		findResult.Checksum = locked.Checksum
 	}
 	if err := findResult.Package.ApplyVars(); err != nil {
 		return nil, false, fmt.Errorf("apply package variables: %w", err)
