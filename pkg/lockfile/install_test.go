@@ -203,3 +203,26 @@ func TestPackage_PackageInfo_emulation(t *testing.T) {
 		}
 	}
 }
+
+// An entry the registry has no build for yet is found only when no other entry can be
+// installed: a static build that is there beats a glibc one that isn't yet.
+func TestLockFile_Find_pending(t *testing.T) {
+	t.Parallel()
+	glibc := &lockfile.Entry{Name: "a/b", Version: "v1", OS: "linux", Arch: "amd64", Variants: map[string]string{"libc": "glibc"}, PendingUntil: "2026-12-13T00:00:00Z"}
+	static := &lockfile.Entry{Name: "a/b", Version: "v1", OS: "linux", Arch: "amd64", Variants: map[string]string{"libc": "musl"}, LinkedLibc: "static", Checksum: "x"}
+	rt := &runtime.Runtime{GOOS: "linux", GOARCH: "amd64", LibC: "glibc"}
+
+	lf := &lockfile.LockFile{Packages: []*lockfile.Entry{glibc, static}}
+	if got := lf.Find("a/b", "v1", rt); got != static {
+		t.Errorf("got %+v, want the static build", got)
+	}
+	lf = &lockfile.LockFile{Packages: []*lockfile.Entry{glibc}}
+	if got := lf.Find("a/b", "v1", rt); got != glibc {
+		t.Errorf("got %+v, want the pending entry", got)
+	}
+	matching := &lockfile.Entry{Name: "a/b", Version: "v1", OS: "linux", Arch: "amd64", Variants: map[string]string{"libc": "glibc"}, Checksum: "y"}
+	lf = &lockfile.LockFile{Packages: []*lockfile.Entry{glibc, matching}}
+	if got := lf.Find("a/b", "v1", rt); got != matching {
+		t.Errorf("got %+v, want the entry that isn't pending", got)
+	}
+}

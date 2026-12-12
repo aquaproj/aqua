@@ -45,7 +45,9 @@ type LockSource interface {
 // file and those to resolve through a registry.
 //
 // A package the lock file describes but not for this machine is in neither: it has no
-// build here, which aqua passes over rather than fails on.
+// build here, which aqua passes over rather than fails on. One whose entry for this
+// machine is one the registry has no build for yet is locked, and the installer fails it
+// after creating its links (see resolveLockedTargets).
 //
 // Which one a package takes is decided by the lock file as a whole, not per package.
 // No lock file means the repository hasn't adopted one, so everything goes to the
@@ -56,7 +58,9 @@ type LockSource interface {
 //
 // Nothing is read from a registry here. A locked target carries the entry, and the
 // installer reads the definition, and compares the commands with it, before it creates
-// any link.
+// any link. A pending entry has no definition to read, and its commands are used as the
+// lock file has them: they only make links to aqua-proxy, which then says the build
+// isn't there yet.
 func SplitByLockFile(logger *slog.Logger, lf *lockfile.LockFile, cfg *aqua.Config, rt *runtime.Runtime) ([]*Target, []*aqua.Package, error) {
 	if lf == nil {
 		return nil, cfg.Packages, nil
@@ -144,6 +148,12 @@ func CommandsPackageInfo(name string, entry *lockfile.Entry) *registry.PackageIn
 // compared with the registry's definition. A lock file listing a command such as git for a
 // package that doesn't have it would otherwise shadow the system's git.
 //
+// A target whose entry the registry has no build for yet is failed without reading its
+// registry, and returned apart, to get links and nothing else. A link of its commands
+// leads to aqua-proxy, which says the build isn't there yet, rather than to the system's
+// command of the same name or to none: the commands are the ones the package had before,
+// which are what the project expects to run.
+//
 // The targets are read in parallel, as many at a time as installing them, since reading
 // one is mostly a download. The targets come back in the order they were given, and a
 // failure is logged once they have all been read, in that order too.
@@ -151,16 +161,12 @@ func CommandsPackageInfo(name string, entry *lockfile.Entry) *registry.PackageIn
 // A locked target the tags or the names leave out is dropped without reading its
 // registry, and gets no links either. Reading it would let a registry the run doesn't
 // need, such as a private one the machine can't reach, fail the run.
-func (is *Installer) resolveLockedTargets(ctx context.Context, logger *slog.Logger, targets []*Target, param *ParamInstallPackages) ([]*Target, bool) {
-	// Filtered first, one at a time: the names a target matches are recorded in
-	// param.FoundNames. They are recorded here because a target whose registry can't
-	// be read is dropped below, and would otherwise be reported as not found too.
-	kept := make([]*Target, 0, len(targets))
-	for _, t := range targets {
-		if t.Entry != nil && (!aqua.FilterPackageByTag(t.Pkg.Package, param.Tags, param.ExcludedTags) || !filterPackageByNames(t.Pkg, param.Names, param.FoundNames)) {
-			continue
-		}
-		kept = append(kept, t)
+func (is *Installer) resolveLockedTargets(ctx context.Context, logger *slog.Logger, targets []*Target, param *ParamInstallPackages) ([]*Target, []*Target, bool) {
+	kept, pending := filterLockedTargets(targets, param)
+	failed := false
+	for _, t := range pending {
+		slogerr.WithError(targetLogger(logger, t), t.Entry.PendingError()).Error("install the package")
+		failed = true
 	}
 
 	resolved := make([]*Target, len(kept))
@@ -181,7 +187,6 @@ func (is *Installer) resolveLockedTargets(ctx context.Context, logger *slog.Logg
 	}
 	_ = eg.Wait()
 
-	failed := false
 	ret := make([]*Target, 0, len(kept))
 	for i, t := range kept {
 		if err := errs[i]; err != nil {
@@ -191,7 +196,33 @@ func (is *Installer) resolveLockedTargets(ctx context.Context, logger *slog.Logg
 		}
 		ret = append(ret, resolved[i])
 	}
-	return ret, failed
+	return ret, pending, failed
+}
+
+// filterLockedTargets drops the locked targets the tags or the names leave out, and sets
+// apart the ones the registry has no build for yet.
+//
+// Filtered first, one at a time: the names a target matches are recorded in
+// param.FoundNames. They are recorded here because a target whose registry can't be read
+// is dropped later, and would otherwise be reported as not found too.
+func filterLockedTargets(targets []*Target, param *ParamInstallPackages) ([]*Target, []*Target) {
+	kept := make([]*Target, 0, len(targets))
+	var pending []*Target
+	for _, t := range targets {
+		if t.Entry == nil {
+			kept = append(kept, t)
+			continue
+		}
+		if !aqua.FilterPackageByTag(t.Pkg.Package, param.Tags, param.ExcludedTags) || !filterPackageByNames(t.Pkg, param.Names, param.FoundNames) {
+			continue
+		}
+		if t.Entry.IsPending() {
+			pending = append(pending, t)
+			continue
+		}
+		kept = append(kept, t)
+	}
+	return kept, pending
 }
 
 func targetLogger(logger *slog.Logger, t *Target) *slog.Logger {

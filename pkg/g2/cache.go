@@ -15,10 +15,14 @@ const CacheDirName = "registries-g2"
 
 // Cache holds files that have already been fetched.
 //
-// A registry.json never expires. It describes one version of one package and ar2 writes
-// it once, so a cached copy can't go stale the way a registry covering every package
-// could. --no-cache is therefore for the case where a file was written wrong, not for
-// the case where it is out of date.
+// A registry.json never expires once it is settled. It describes one version of one
+// package and ar2 writes it once, so a cached copy can't go stale the way a registry
+// covering every package could. The exception is a file with pending environments, which
+// ar2 adds to for a few days after the release: the lock update command fetches such a
+// copy again until a day after the registry stopped waiting (see Client.unsettled), and
+// install and exec fetch it again when it lacks an entry the lock file has. --no-cache is
+// therefore for the case where a file was written wrong, not for the case where it is
+// out of date.
 //
 // The table of other names can go stale, since a package is renamed after it is
 // written. It is safe to keep anyway because it is only ever read to find a package
@@ -101,6 +105,15 @@ func (c *Cache) ReadWithin(path string, ttl time.Duration) []byte {
 		return nil
 	}
 	return b
+}
+
+// ModTime is when the cached file was written, and false when it can't be told.
+func (c *Cache) ModTime(path string) (time.Time, bool) {
+	stat, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return stat.ModTime(), true
 }
 
 // Write stores the file.

@@ -17,13 +17,30 @@ import (
 // it runs whichever one the machine has, including one whose libc can't be told. A
 // release publishing a glibc and a musl build has an entry for each and none for a
 // machine that is neither, and the musl build is usually the static one.
+//
+// An entry the registry has no build for yet (see Entry.PendingUntil) is returned only
+// when no other entry can be installed: a static build that is there beats a glibc one
+// that isn't yet. The caller tells it apart with IsPending.
 func (lf *LockFile) Find(name, version string, rt *runtime.Runtime) *Entry {
 	if lf == nil {
 		return nil
 	}
+	best, static := lf.findBuilt(name, version, rt)
+	if best != nil {
+		return best
+	}
+	if static != nil {
+		return static
+	}
+	return lf.findPending(name, version, rt)
+}
+
+// findBuilt is the most specific entry the registry has a build for that matches rt, and
+// the first statically linked one, either of them nil when there is none.
+func (lf *LockFile) findBuilt(name, version string, rt *runtime.Runtime) (*Entry, *Entry) {
 	var best, static *Entry
 	for _, pkg := range lf.Packages {
-		if !pkg.isFor(name, version, rt) {
+		if !pkg.isFor(name, version, rt) || pkg.IsPending() {
 			continue
 		}
 		if static == nil && pkg.isStatic() {
@@ -36,10 +53,22 @@ func (lf *LockFile) Find(name, version string, rt *runtime.Runtime) *Entry {
 			best = pkg
 		}
 	}
-	if best == nil {
-		return static
+	return best, static
+}
+
+// findPending is the most specific entry the registry has no build for yet that matches
+// rt, or nil.
+func (lf *LockFile) findPending(name, version string, rt *runtime.Runtime) *Entry {
+	var pending *Entry
+	for _, pkg := range lf.Packages {
+		if !pkg.isFor(name, version, rt) || !pkg.IsPending() || !matchVariants(pkg.Variants, rt) {
+			continue
+		}
+		if pending == nil || len(pkg.Variants) > len(pending.Variants) {
+			pending = pkg
+		}
 	}
-	return best
+	return pending
 }
 
 // isFor says whether the entry describes name at version on rt's os and arch, whatever its

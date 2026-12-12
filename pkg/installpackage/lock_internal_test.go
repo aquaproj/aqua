@@ -54,7 +54,7 @@ func lockedTestTarget(commands ...string) *Target {
 func TestInstaller_resolveLockedTargets(t *testing.T) {
 	t.Parallel()
 	is := newLockTestInstaller()
-	got, failed := is.resolveLockedTargets(t.Context(), slog.New(slog.DiscardHandler), []*Target{
+	got, _, failed := is.resolveLockedTargets(t.Context(), slog.New(slog.DiscardHandler), []*Target{
 		lockedTestTarget("gh"),
 		lockedTestTarget("gh", "git"),
 	}, &ParamInstallPackages{LockSource: fakeLockSource{}})
@@ -83,7 +83,7 @@ func TestInstaller_resolveLockedTargets_filtered(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			param.LockSource = fakeLockSource{}
-			got, failed := is.resolveLockedTargets(t.Context(), slog.New(slog.DiscardHandler), []*Target{private}, param)
+			got, _, failed := is.resolveLockedTargets(t.Context(), slog.New(slog.DiscardHandler), []*Target{private}, param)
 			if failed || len(got) != 0 {
 				t.Errorf("got %d targets, failed=%v; want none, not failed", len(got), failed)
 			}
@@ -97,7 +97,7 @@ func TestInstaller_resolveLockedTargets_foundNames(t *testing.T) {
 	t.Parallel()
 	is := newLockTestInstaller()
 	found := map[string]struct{}{}
-	_, failed := is.resolveLockedTargets(t.Context(), slog.New(slog.DiscardHandler), []*Target{
+	_, _, failed := is.resolveLockedTargets(t.Context(), slog.New(slog.DiscardHandler), []*Target{
 		lockedTestTarget("gh", "git"), // the source fails on it
 	}, &ParamInstallPackages{
 		LockSource: fakeLockSource{},
@@ -174,7 +174,7 @@ func TestInstaller_resolveLockedTargets_parallel(t *testing.T) {
 		targets = append(targets, numberedTarget(i))
 	}
 	buf := &bytes.Buffer{}
-	got, failed := is.resolveLockedTargets(t.Context(), slog.New(slog.NewTextHandler(buf, nil)), targets, &ParamInstallPackages{LockSource: src})
+	got, _, failed := is.resolveLockedTargets(t.Context(), slog.New(slog.NewTextHandler(buf, nil)), targets, &ParamInstallPackages{LockSource: src})
 	if !failed {
 		t.Error("a target that can't be read is a failure")
 	}
@@ -191,5 +191,47 @@ func TestInstaller_resolveLockedTargets_parallel(t *testing.T) {
 	logs := buf.String()
 	if i, j := strings.Index(logs, "o/p2"), strings.Index(logs, "o/p5"); i < 0 || j < 0 || i > j {
 		t.Errorf("the failures aren't logged in order:\n%s", logs)
+	}
+}
+
+func pendingTestTarget() *Target {
+	t := lockedTestTarget("gh")
+	t.Entry.Checksum = ""
+	t.Entry.PendingUntil = "2026-12-13T23:42:00Z"
+	return t
+}
+
+// A target the registry has no build for yet fails without reading its registry, and comes
+// back apart, to get its links.
+func TestInstaller_resolveLockedTargets_pending(t *testing.T) {
+	t.Parallel()
+	is := newLockTestInstaller()
+	got, pending, failed := is.resolveLockedTargets(t.Context(), slog.New(slog.DiscardHandler), []*Target{
+		lockedTestTarget("gh"),
+		pendingTestTarget(),
+	}, &ParamInstallPackages{LockSource: fakeLockSource{}})
+	if !failed {
+		t.Error("a pending target is a failure")
+	}
+	if len(got) != 1 || len(pending) != 1 {
+		t.Fatalf("got %d targets and %d pending, want 1 and 1", len(got), len(pending))
+	}
+	if !pending[0].Entry.IsPending() {
+		t.Errorf("the pending target is %+v", pending[0])
+	}
+}
+
+// A pending target the tags leave out isn't a failure.
+func TestInstaller_resolveLockedTargets_pendingFiltered(t *testing.T) {
+	t.Parallel()
+	is := newLockTestInstaller()
+	target := pendingTestTarget()
+	target.Pkg.Package.Tags = []string{"later"}
+	got, pending, failed := is.resolveLockedTargets(t.Context(), slog.New(slog.DiscardHandler), []*Target{target}, &ParamInstallPackages{
+		LockSource:   fakeLockSource{},
+		ExcludedTags: map[string]struct{}{"later": {}},
+	})
+	if failed || len(got) != 0 || len(pending) != 0 {
+		t.Errorf("got %d targets and %d pending, failed=%v; want none, not failed", len(got), len(pending), failed)
 	}
 }

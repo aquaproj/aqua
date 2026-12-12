@@ -69,6 +69,10 @@ func (i *fakeInstaller) InstallLockedRegistry(context.Context, *slog.Logger, *aq
 // linux/amd64, with the command gh.
 type fakeG2 struct{}
 
+func (fakeG2) RefreshDefinitions(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string) (*g2.Resolved, error) {
+	return fakeG2{}.Definitions(ctx, logger, pkgName, version, supportedEnvs)
+}
+
 func (fakeG2) Definitions(_ context.Context, _ *slog.Logger, pkgName, version string, _ []string) (*g2.Resolved, error) {
 	owner, repo, _ := strings.Cut(pkgName, "/")
 	return &g2.Resolved{Packages: []*lockfile.Package{{

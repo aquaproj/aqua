@@ -65,8 +65,12 @@ type Resolver interface {
 // G2 reads the definitions of a package of the standard registry from aqua-registry-g2,
 // for install and exec. It says nothing about renames: it runs on every command, and the
 // lock update command is where that is said.
+//
+// RefreshDefinitions reads them without the cached copy, for when the cached copy lacks
+// the entry the lock file has.
 type G2 interface {
 	Definitions(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string) (*g2.Resolved, error)
+	RefreshDefinitions(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string) (*g2.Resolved, error)
 }
 
 // RegistryInstaller installs one registry a configuration declares. It uses the registry
@@ -509,7 +513,18 @@ func fromRegistry(ctx context.Context, logger *slog.Logger, rgsts *Registries, p
 // nobody locked. The commands matter on their own: links are created from the lock
 // file's, and a command the registry's definition doesn't have would be a link that
 // shadows a command of the system.
+//
+// An entry the registry has no build for yet fails with lockfile.ErrPending, without
+// reading the registry.
+//
+// A registry.json of aqua-registry-g2 is cached, and a version the registry was waiting
+// for an environment of gets the environment added later. When the cached copy has no
+// entry for the lock file's, it is fetched again once before the entry is taken as one
+// the registry doesn't have.
 func Locked(ctx context.Context, logger *slog.Logger, g2 G2, rgsts *Registries, pkg *aqua.Package, entry *lockfile.Entry) (*lockfile.Package, error) {
+	if entry.IsPending() {
+		return nil, entry.PendingError() //nolint:wrapcheck
+	}
 	var fetch fetchFunc
 	if g2 != nil {
 		fetch = g2.Definitions
@@ -518,25 +533,49 @@ func Locked(ctx context.Context, logger *slog.Logger, g2 G2, rgsts *Registries, 
 	if err != nil {
 		return nil, err
 	}
+	def, err := lockedDefinition(defs, entry)
+	if !errors.Is(err, ErrNotInRegistry) || g2 == nil || !IsStandard(rgsts.Config().Registries[pkg.Registry]) {
+		return def, err
+	}
+	logger.Debug("the cached registry has no build for the lock file's entry, so the registry is read again")
+	defs, err = resolveWith(ctx, logger, g2.RefreshDefinitions, rgsts, pkg)
+	if err != nil {
+		return nil, err
+	}
+	return lockedDefinition(defs, entry)
+}
+
+// lockedDefinition is the definition among defs the entry describes, checked against it.
+//
+// A definition for an environment the registry is waiting for describes no entry: it
+// has nothing to install, and an entry that isn't pending says there is something.
+func lockedDefinition(defs *Definitions, entry *lockfile.Entry) (*lockfile.Package, error) {
 	for _, def := range defs.Packages {
-		if !entry.Describes(def) {
+		if def.IsPending() || !entry.Describes(def) {
 			continue
 		}
-		if !sameRegistry(entry.Registry, def.Registry) {
-			return nil, ErrRegistryMismatch
-		}
-		if got := def.Entry().Commands; !slices.Equal(got, entry.Commands) {
-			return nil, slogerr.With(ErrCommandsMismatch, //nolint:wrapcheck
-				"lock_file_commands", strings.Join(entry.Commands, ","),
-				"registry_commands", strings.Join(got, ","),
-			)
-		}
-		if err := setChecksum(def, entry); err != nil {
+		if err := Check(entry, def); err != nil {
 			return nil, err
 		}
 		return def, nil
 	}
 	return nil, ErrNotInRegistry
+}
+
+// Check compares what a lock file entry records with the registry's definition for the
+// same environment: the registry the entry was resolved from, the commands and the
+// checksum. On success the definition carries the entry's checksum.
+func Check(entry *lockfile.Entry, def *lockfile.Package) error {
+	if !sameRegistry(entry.Registry, def.Registry) {
+		return ErrRegistryMismatch
+	}
+	if got := def.Entry().Commands; !slices.Equal(got, entry.Commands) {
+		return slogerr.With(ErrCommandsMismatch, //nolint:wrapcheck
+			"lock_file_commands", strings.Join(entry.Commands, ","),
+			"registry_commands", strings.Join(got, ","),
+		)
+	}
+	return setChecksum(def, entry)
 }
 
 // sameRegistry says whether an entry was resolved from the registry a definition comes

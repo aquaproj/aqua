@@ -73,7 +73,8 @@ func (c *Controller) removeLockedPackages(ctx context.Context, logger *slog.Logg
 
 // lockedTargets is the packages of aqua.yaml a package name on the command line names, each
 // with the lock file entry to resolve it through, or nil when there is none or one of them
-// has no entry.
+// has no entry. A version whose entries are all ones the registry has no build for yet has
+// nothing installed, and is no target.
 //
 // A name carries no version, so every version aqua.yaml declares the package at is a
 // target. The entry for this environment is preferred, and another environment's entry of
@@ -82,26 +83,47 @@ func (c *Controller) removeLockedPackages(ctx context.Context, logger *slog.Logg
 func lockedTargets(cfg *aqua.Config, lf *lockfile.LockFile, rt *runtime.Runtime, arg string) []*lockedTarget {
 	registryName, name := parsePkgName(arg)
 	var targets []*lockedTarget
+	declared := false
 	for _, pkg := range cfg.Packages {
 		if pkg == nil || pkg.Registry != registryName || pkg.Name != name {
 			continue
 		}
-		entry := lf.Find(pkg.Name, pkg.Version, rt)
-		if entry == nil {
-			entry = anyEntry(lf, pkg.Name, pkg.Version)
-		}
-		if entry == nil {
+		declared = true
+		if !lf.Has(pkg.Name, pkg.Version) {
 			return nil
 		}
+		entry := entryToRemove(lf, pkg, rt)
+		if entry == nil {
+			// Every entry of the version is one the registry has no build for yet,
+			// so nothing of it can have been installed.
+			continue
+		}
 		targets = append(targets, &lockedTarget{pkg: pkg, entry: entry})
+	}
+	if declared && targets == nil {
+		// Found, with nothing installed to remove: not something to look for among
+		// every registry.
+		return []*lockedTarget{}
 	}
 	return targets
 }
 
-// anyEntry is an entry of the package at the version for whichever environment comes first.
+// entryToRemove is the entry the package's paths are read through: the one for this
+// environment, or another environment's when there is none or the registry has no build
+// for this one yet. It is nil when every entry is one the registry has no build for yet.
+func entryToRemove(lf *lockfile.LockFile, pkg *aqua.Package, rt *runtime.Runtime) *lockfile.Entry {
+	if entry := lf.Find(pkg.Name, pkg.Version, rt); entry != nil && !entry.IsPending() {
+		return entry
+	}
+	return anyEntry(lf, pkg.Name, pkg.Version)
+}
+
+// anyEntry is an entry of the package at the version for whichever environment comes first,
+// leaving out the entries the registry has no build for yet: there is no definition to read
+// the paths from.
 func anyEntry(lf *lockfile.LockFile, name, version string) *lockfile.Entry {
 	for _, e := range lf.Packages {
-		if e.Name == name && e.Version == version {
+		if e.Name == name && e.Version == version && !e.IsPending() {
 			return e
 		}
 	}

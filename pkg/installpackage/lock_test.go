@@ -249,3 +249,24 @@ func checkTarget(t *testing.T, target *installpackage.Target, rgst *aqua.Registr
 		t.Errorf("the registry is %+v, want the standard one", target.Pkg.Registry)
 	}
 }
+
+// A package whose entry for this machine the registry has no build for yet is locked, not
+// passed over: the installer fails it after creating its links.
+func TestSplitByLockFile_pending(t *testing.T) {
+	t.Parallel()
+	cfg := lockTestConfig(lockTestPackage("baz/baz", "v1.0.0"))
+	lf := &lockfile.LockFile{Packages: []*lockfile.Entry{
+		{Name: "baz/baz", Version: "v1.0.0", OS: "linux", Arch: "amd64", Commands: []string{"baz"}, PendingUntil: "2026-12-13T23:42:00Z"},
+	}}
+
+	locked, rest, err := installpackage.SplitByLockFile(slog.New(slog.DiscardHandler), lf, cfg, &runtime.Runtime{GOOS: "linux", GOARCH: "amd64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(locked) != 1 || !locked[0].Entry.IsPending() || len(rest) != 0 {
+		t.Fatalf("got %d locked and %d for the registries, want the pending one locked", len(locked), len(rest))
+	}
+	if !locked[0].Pkg.PackageInfo.MaybeHasCommand("baz") {
+		t.Error("the pending package must have its command, to get its link")
+	}
+}

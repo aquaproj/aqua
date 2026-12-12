@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 
 	"github.com/aquaproj/aqua/v2/pkg/config/registry"
 	"github.com/aquaproj/aqua/v2/pkg/domain"
@@ -26,8 +27,14 @@ const RegistryType = "github_content"
 // resolved for each environment, and a lock entry is the same thing plus the package
 // name, the version and where it came from. Anything computed here would be a second
 // place for the two formats to disagree.
+//
+// An environment the registry is still waiting for becomes an entry too, one that says
+// so and holds nothing to install from but the names of its commands (see
+// lockfile.Package.PendingUntil). Once Pending.Until has passed, the environments left
+// are ones the registry gave up on, and they get no entry.
 func (c *Client) LockPackages(reg *Registry, pkgName, version string) []*lockfile.Package {
-	pkgs := make([]*lockfile.Package, 0, len(reg.Assets))
+	pending := reg.ActivePending(c.now())
+	pkgs := make([]*lockfile.Package, 0, len(reg.Assets)+len(pendingEnvironments(pending)))
 	for _, asset := range reg.Assets {
 		pkgs = append(pkgs, &lockfile.Package{
 			Name:    pkgName,
@@ -65,7 +72,58 @@ func (c *Client) LockPackages(reg *Registry, pkgName, version string) []*lockfil
 			SLSAProvenance:             asset.SLSAProvenance,
 		})
 	}
+	for _, env := range pendingEnvironments(pending) {
+		if hasAsset(reg.Assets, env) {
+			// The environment was added and the pending list not updated with it.
+			// What was added is what there is.
+			continue
+		}
+		pkgs = append(pkgs, &lockfile.Package{
+			Name:    pkgName,
+			Version: version,
+			Registry: &lockfile.Registry{
+				Type:      RegistryType,
+				RepoOwner: c.repoOwner,
+				RepoName:  c.repoName,
+			},
+			OS:           env.OS,
+			Arch:         env.Arch,
+			Variants:     env.Variants,
+			PendingUntil: pending.Until,
+			Files:        commandFiles(env.Commands),
+		})
+	}
 	return pkgs
+}
+
+func pendingEnvironments(pending *Pending) []*PendingEnvironment {
+	if pending == nil {
+		return nil
+	}
+	return pending.Environments
+}
+
+// hasAsset says whether an asset is for the environment.
+func hasAsset(assets []*Asset, env *PendingEnvironment) bool {
+	for _, asset := range assets {
+		if asset.OS == env.OS && asset.Arch == env.Arch && maps.Equal(asset.Variants, env.Variants) {
+			return true
+		}
+	}
+	return false
+}
+
+// commandFiles are files named after the commands, with nowhere inside a package to find
+// them: a pending entry has no package to look in.
+func commandFiles(commands []string) []*lockfile.File {
+	if len(commands) == 0 {
+		return nil
+	}
+	files := make([]*lockfile.File, len(commands))
+	for i, cmd := range commands {
+		files[i] = &lockfile.File{Name: cmd}
+	}
+	return files
 }
 
 func lockFiles(files []*File) []*lockfile.File {
@@ -106,7 +164,7 @@ func (c *Client) Resolve(ctx context.Context, logger *slog.Logger, pkgName, vers
 	// the one it has now, and both of them to the same id. So resolving is the
 	// fetch's business, and what is left here is saying that the configuration asks for
 	// a name the registry no longer calls it.
-	resolved, err := c.definitions(ctx, logger, pkgName, version, supportedEnvs, true)
+	resolved, err := c.definitions(ctx, logger, pkgName, version, supportedEnvs, readSettled)
 	if err != nil {
 		return nil, err
 	}
@@ -125,11 +183,22 @@ func (c *Client) Resolve(ctx context.Context, logger *slog.Logger, pkgName, vers
 // age when the registry can't be read: a package installed already keeps running offline,
 // as a generated one does.
 func (c *Client) Definitions(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string) (*Resolved, error) {
-	return c.definitions(ctx, logger, pkgName, version, supportedEnvs, false)
+	return c.definitions(ctx, logger, pkgName, version, supportedEnvs, readCached)
 }
 
-func (c *Client) definitions(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string, fresh bool) (*Resolved, error) {
-	if !fresh {
+// RefreshDefinitions is Definitions without the cached registry.json and template, for
+// when the cached ones lack the entry the lock file has.
+//
+// That is what a registry.json with pending environments looks like after one of them
+// was added: the lock update command recorded the new entry from a fresh copy, and the
+// copy cached here was fetched before. Fetching again on the miss rather than after an
+// age keeps exec, which runs on every command, off the network otherwise.
+func (c *Client) RefreshDefinitions(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string) (*Resolved, error) {
+	return c.definitions(ctx, logger, pkgName, version, supportedEnvs, readFresh)
+}
+
+func (c *Client) definitions(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string, mode readMode) (*Resolved, error) {
+	if mode == readCached {
 		if reg := c.cachedRegistry(logger, pkgName, version); reg != nil {
 			return &Resolved{Packages: c.LockPackages(reg, pkgName, version)}, nil
 		}
@@ -137,7 +206,7 @@ func (c *Client) definitions(ctx context.Context, logger *slog.Logger, pkgName, 
 			return c.expand(logger, tmpl, pkgName, version, supportedEnvs)
 		}
 	}
-	reg, err := c.Get(ctx, logger, pkgName, version)
+	reg, err := c.get(ctx, logger, pkgName, version, mode)
 	if err == nil {
 		// The entry is named the way aqua.yaml asked for it, not the way the registry
 		// holds it. That name is what ties the entry to the configuration, so install
@@ -146,7 +215,7 @@ func (c *Client) definitions(ctx context.Context, logger *slog.Logger, pkgName, 
 		return &Resolved{Packages: c.LockPackages(reg, pkgName, version)}, nil
 	}
 	if !errors.Is(err, domain.ErrGitHubContentNotFound) {
-		return c.fallBack(logger, pkgName, version, supportedEnvs, fresh, err)
+		return c.fallBack(logger, pkgName, version, supportedEnvs, mode, err)
 	}
 	tmpl, tmplErr := c.fetchTemplate(ctx, logger, pkgName)
 	if tmplErr == nil {
@@ -155,14 +224,14 @@ func (c *Client) definitions(ctx context.Context, logger *slog.Logger, pkgName, 
 	if errors.Is(tmplErr, domain.ErrGitHubContentNotFound) {
 		return nil, fmt.Errorf("%w: %w", ErrNoTemplate, err)
 	}
-	return c.fallBack(logger, pkgName, version, supportedEnvs, fresh, tmplErr)
+	return c.fallBack(logger, pkgName, version, supportedEnvs, mode, tmplErr)
 }
 
 // fallBack answers from a cached template of any age when the registry couldn't be read,
 // for install and exec. The lock update command fails instead: what it records has to be
 // what the registry says now.
-func (c *Client) fallBack(logger *slog.Logger, pkgName, version string, supportedEnvs []string, fresh bool, err error) (*Resolved, error) {
-	if !fresh {
+func (c *Client) fallBack(logger *slog.Logger, pkgName, version string, supportedEnvs []string, mode readMode, err error) (*Resolved, error) {
+	if mode != readSettled {
 		if tmpl := c.staleTemplate(logger, pkgName); tmpl != nil {
 			return c.expand(logger, tmpl, pkgName, version, supportedEnvs)
 		}
@@ -175,17 +244,7 @@ func (c *Client) cachedRegistry(logger *slog.Logger, pkgName, version string) *R
 	if c.cache == nil {
 		return nil
 	}
-	cachePath := c.cache.Path(c.repoOwner, c.repoName, pkgName, version)
-	b := c.cache.Read(cachePath)
-	if b == nil {
-		return nil
-	}
-	reg, err := parseRegistry(b)
-	if err != nil {
-		logger.Debug("the cached registry.json is broken", "cache_path", cachePath)
-		return nil
-	}
-	return reg
+	return c.readCache(logger, c.cache.Path(c.repoOwner, c.repoName, pkgName, version), readCached)
 }
 
 // expand resolves a template for one version, for every environment in supportedEnvs (every
@@ -242,9 +301,16 @@ func NewDefault(dl Downloader, cache *Cache) *Client {
 // descriptions of it being kept in step. The package name, the version and the
 // registry are dropped: the path already says which package and which
 // version this is, and the registry is the repository the file sits in.
+//
+// An entry for an environment the registry is waiting for isn't an asset, and is left
+// out. Pending says more about such an environment than the entry does, its From for one,
+// so whoever writes the file sets Pending itself.
 func NewRegistry(pkgs []*lockfile.Package) *Registry {
 	reg := &Registry{Assets: make([]*Asset, 0, len(pkgs))}
 	for _, pkg := range pkgs {
+		if pkg.IsPending() {
+			continue
+		}
 		reg.Assets = append(reg.Assets, &Asset{
 			OS:                         pkg.OS,
 			Arch:                       pkg.Arch,
