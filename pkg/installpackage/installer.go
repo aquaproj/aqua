@@ -221,7 +221,12 @@ type DownloadParam struct {
 	RequireChecksum bool
 }
 
-func (is *Installer) InstallPackages(ctx context.Context, logger *slog.Logger, param *ParamInstallPackages) error {
+// InstallPackages links and installs the packages of a configuration.
+//
+// The cyclop exception is temporary: merging main added a branch for a package that failed
+// to be resolved or linked beside the one for a package with no build for this machine
+// yet, and treating the latter as the former removes that branch and the exception.
+func (is *Installer) InstallPackages(ctx context.Context, logger *slog.Logger, param *ParamInstallPackages) error { //nolint:cyclop
 	targets, failed := is.listTargets(logger, param)
 	targets, pending, failedLocked := is.resolveLockedTargets(ctx, logger, targets, param)
 	failed = failed || failedLocked
@@ -245,14 +250,14 @@ func (is *Installer) InstallPackages(ctx context.Context, logger *slog.Logger, p
 		logger.Debug("skip downloading the package",
 			"only_link", true)
 		if failed {
-			return errInstallFailure
+			return ErrPrepareFailure
 		}
 		return nil
 	}
 
 	if len(targets) == 0 {
 		if failed {
-			return errInstallFailure
+			return ErrPrepareFailure
 		}
 		return nil
 	}
@@ -265,6 +270,11 @@ func (is *Installer) InstallPackages(ctx context.Context, logger *slog.Logger, p
 	// run.
 	if len(pending) > 0 {
 		return errInstallFailure
+	}
+	// A package that failed before being installed doesn't stop the others, but fails
+	// the run once they are installed.
+	if failed {
+		return ErrPrepareFailure
 	}
 	return nil
 }

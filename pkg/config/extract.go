@@ -93,7 +93,7 @@ func ListPackages(logger *slog.Logger, cfg *aqua.Config, rt *runtime.Runtime, re
 		)
 		p, err := listPackage(logger, cfg, rt, registries, pkg, m, env)
 		if err != nil {
-			slogerr.WithError(logger, err).Error("ignore a package because the package version is empty")
+			slogerr.WithError(logger, err).Error("ignore a package because aqua can't resolve the package config")
 			failed = true
 			continue
 		}
@@ -116,7 +116,7 @@ func listPackage(logger *slog.Logger, cfg *aqua.Config, rt *runtime.Runtime, reg
 	}
 	pkgInfo, err := getPkgInfoFromRegistries(logger, registries, pkg, m)
 	if err != nil {
-		return nil, fmt.Errorf("install the package: %w", err)
+		return nil, fmt.Errorf("get the package config from the registry: %w", err)
 	}
 
 	pkgInfo, err = pkgInfo.Override(logger, pkg.Version, rt)

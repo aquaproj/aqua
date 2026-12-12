@@ -2,6 +2,12 @@ package installpackage
 
 import "errors"
 
+// ErrPrepareFailure is returned when some packages fail before they are installed: their
+// definitions can't be resolved from the registries, or their links can't be created.
+// The other packages are still processed, so a caller can go on to other configuration
+// files and fail at the end.
+var ErrPrepareFailure = errors.New("it failed to resolve or link some packages")
+
 var (
 	errExePathIsDirectory    = errors.New("exe_path is directory")
 	errChmod                 = errors.New("add the permission to execute the command")

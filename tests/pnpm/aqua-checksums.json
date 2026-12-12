@@ -1,48 +1,48 @@
 {
   "checksums": [
     {
-      "id": "github_release/github.com/pnpm/pnpm/v12.18.0/pnpm-darwin-arm64.tar.gz",
-      "checksum": "9B647F634D7E8F23162C9D3D1D0E0950D1152402CA0F4C331583ED7C75CD3706",
+      "id": "github_release/github.com/pnpm/pnpm/v12.28.0/pnpm-darwin-arm64.tar.gz",
+      "checksum": "225EA13D30AD851F9A73EF71AFB5B99E23516D6EC53BA53F1766D370EF0F3E1C",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/pnpm/pnpm/v12.18.0/pnpm-darwin-x64.tar.gz",
-      "checksum": "34CC90FBAA060C458B587FBDB1F3F9477E97E3FD3F8E9FFB2D43CA45C0C9B005",
+      "id": "github_release/github.com/pnpm/pnpm/v12.28.0/pnpm-darwin-x64.tar.gz",
+      "checksum": "6B483FD36D63A64FCF59F33BAA51EF780DEF1B195CC78F34D459328E49984A55",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/pnpm/pnpm/v12.18.0/pnpm-linux-arm64-musl.tar.gz",
-      "checksum": "86C80EB744B1FF41CA7400BB1F8CA5FB522B2101DA39AC93BD45F3BC652E5CFB",
+      "id": "github_release/github.com/pnpm/pnpm/v12.28.0/pnpm-linux-arm64-musl.tar.gz",
+      "checksum": "9B48AADD3F24540599665AD1C5A9656FEE7B4EFC61E81FF72D5407EA6565E613",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/pnpm/pnpm/v12.18.0/pnpm-linux-arm64.tar.gz",
-      "checksum": "700BD1AA4028465B80E62B7C5BEC8455BE60BBAFAF53A3262A4AB8E2057712AC",
+      "id": "github_release/github.com/pnpm/pnpm/v12.28.0/pnpm-linux-arm64.tar.gz",
+      "checksum": "BA1F5ACB84B931E38FC5271251F8E0664081E2FA2CA4DE36DD64063E155D4491",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/pnpm/pnpm/v12.18.0/pnpm-linux-x64-musl.tar.gz",
-      "checksum": "FAAED5856527E4F1E8D5E16EDF797C6E643CBE1521E3D15E2D791E8295489FB1",
+      "id": "github_release/github.com/pnpm/pnpm/v12.28.0/pnpm-linux-x64-musl.tar.gz",
+      "checksum": "BFF945D051B1E7EF84FC075344777CBBAD1C0566F9174B8ECEB59DD2A63B4630",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/pnpm/pnpm/v12.18.0/pnpm-linux-x64.tar.gz",
-      "checksum": "3726060E236C0DB3E7124C0A5AF123C840BA0CB76682149B63EA0BAF290017C2",
+      "id": "github_release/github.com/pnpm/pnpm/v12.28.0/pnpm-linux-x64.tar.gz",
+      "checksum": "1FF4DB79E0B3D029189E7C1AE8E23E7DE1EA0136F180E7E87FCBB283AF1E0EE4",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/pnpm/pnpm/v12.18.0/pnpm-win32-arm64.zip",
-      "checksum": "942765D3D900F2C586874011169489DB9983285DF6E033A0C930ADA8498A572D",
+      "id": "github_release/github.com/pnpm/pnpm/v12.28.0/pnpm-win32-arm64.zip",
+      "checksum": "635FF5FD5C73FC8A37B351A2F125045821D648556DFBE6C3823148254E2C905F",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/pnpm/pnpm/v12.18.0/pnpm-win32-x64.zip",
-      "checksum": "DFE2123AFFD2ED4BE280BA7AB4678C0FAE130B4936FABEFA9B1675B60514EF7C",
+      "id": "github_release/github.com/pnpm/pnpm/v12.28.0/pnpm-win32-x64.zip",
+      "checksum": "5082FF8539CF12B5A47E860C70E474659C9947C0EF73A57DCC8F4DD1EA85C61A",
       "algorithm": "sha256"
     },
     {
-      "id": "registries/github_content/github.com/aquaproj/aqua-registry/v4.584.0/registry.yaml",
-      "checksum": "2850916D8E46BCB75075F4CCE621C713C4BC8EDEF33D616E84426F428BBB6EA8",
+      "id": "registries/github_content/github.com/aquaproj/aqua-registry/v4.602.0/registry.yaml",
+      "checksum": "E09E6F0E765CA615592A4ECA73BC8A8EAC35F66C2F1A2E9DA1C9E9BD021235F0",
       "algorithm": "sha256"
     }
   ]
