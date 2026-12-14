@@ -48,7 +48,42 @@ type ChecksumDownloader interface {
 	GetReleaseAssets(ctx context.Context, logger *slog.Logger, pkg *config.Package) (domain.ReleaseAssets, error)
 }
 
+// DownloadChecksum downloads a package's checksum file and returns its body.
+// If reading the body fails mid-way, the file is downloaded again (see retryReader).
 func (dl *ChecksumDownloaderImpl) DownloadChecksum(ctx context.Context, logger *slog.Logger, rt *runtime.Runtime, pkg *config.Package) (io.ReadCloser, int64, error) {
+	rc, length, err := dl.downloadChecksum(ctx, logger, rt, pkg)
+	if err != nil {
+		return rc, length, err
+	}
+	retryLogger := logger.With(
+		"package_name", pkg.Package.Name,
+		"package_version", pkg.Package.Version,
+		"file", "checksum file",
+	)
+	return withRetry(ctx, retryLogger, rc, func(ctx context.Context) (io.ReadCloser, error) {
+		rc, _, err := dl.downloadChecksum(ctx, logger, rt, pkg)
+		if err != nil {
+			if rc != nil {
+				rc.Close()
+			}
+			return nil, err
+		}
+		return rc, nil
+	}), length, nil
+}
+
+// GetReleaseAssets retrieves all asset digests from a GitHub Release.
+// This only works for github_release type packages.
+// Returns nil without error if the digest is not available.
+func (dl *ChecksumDownloaderImpl) GetReleaseAssets(ctx context.Context, logger *slog.Logger, pkg *config.Package) (domain.ReleaseAssets, error) {
+	pkgInfo := pkg.PackageInfo
+	if pkgInfo.Type != config.PkgInfoTypeGitHubRelease {
+		return nil, nil //nolint:nilnil
+	}
+	return dl.ghRelease.GetReleaseAssets(ctx, logger, pkgInfo.RepoOwner, pkgInfo.RepoName, pkg.Package.Version)
+}
+
+func (dl *ChecksumDownloaderImpl) downloadChecksum(ctx context.Context, logger *slog.Logger, rt *runtime.Runtime, pkg *config.Package) (io.ReadCloser, int64, error) {
 	pkgInfo := pkg.PackageInfo
 	if registry.OnInstanceType(pkg.PackageInfo.Checksum.Type) {
 		return dl.downloadForgeChecksum(ctx, rt, pkg)
@@ -80,17 +115,6 @@ func (dl *ChecksumDownloaderImpl) DownloadChecksum(ctx context.Context, logger *
 		return nil, 0, slogerr.With(errUnknownChecksumFileType, //nolint:wrapcheck
 			"package_type", pkgInfo.Type)
 	}
-}
-
-// GetReleaseAssets retrieves all asset digests from a GitHub Release.
-// This only works for github_release type packages.
-// Returns nil without error if the digest is not available.
-func (dl *ChecksumDownloaderImpl) GetReleaseAssets(ctx context.Context, logger *slog.Logger, pkg *config.Package) (domain.ReleaseAssets, error) {
-	pkgInfo := pkg.PackageInfo
-	if pkgInfo.Type != config.PkgInfoTypeGitHubRelease {
-		return nil, nil //nolint:nilnil
-	}
-	return dl.ghRelease.GetReleaseAssets(ctx, logger, pkgInfo.RepoOwner, pkgInfo.RepoName, pkg.Package.Version)
 }
 
 // downloadForgeChecksum fetches the checksum file published beside the asset in the same

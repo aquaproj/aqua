@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/aquaproj/aqua/v2/pkg/domain"
 	"github.com/aquaproj/aqua/v2/pkg/github"
@@ -27,7 +28,32 @@ func NewGitHubContentFileDownloader(gh GitHubContentAPI, httpDL HTTPDownloader) 
 	}
 }
 
-func (dl *GitHubContentFileDownloader) DownloadGitHubContentFile(ctx context.Context, _ *slog.Logger, param *domain.GitHubContentFileParam) (*domain.GitHubContentFile, error) {
+// DownloadGitHubContentFile downloads a file in a GitHub repository.
+// If reading the body fails mid-way, the file is downloaded again (see retryReader).
+func (dl *GitHubContentFileDownloader) DownloadGitHubContentFile(ctx context.Context, logger *slog.Logger, param *domain.GitHubContentFileParam) (*domain.GitHubContentFile, error) {
+	file, err := dl.downloadGitHubContentFile(ctx, param)
+	if err != nil || file.ReadCloser == nil {
+		return file, err
+	}
+	retryLogger := logger.With(
+		"repo", param.RepoOwner+"/"+param.RepoName,
+		"version", param.Ref,
+		"file", param.Path,
+	)
+	file.ReadCloser = withRetry(ctx, retryLogger, file.ReadCloser, func(ctx context.Context) (io.ReadCloser, error) {
+		file, err := dl.downloadGitHubContentFile(ctx, param)
+		if err != nil {
+			return nil, err
+		}
+		if file.ReadCloser == nil {
+			return io.NopCloser(strings.NewReader(file.String)), nil
+		}
+		return file.ReadCloser, nil
+	})
+	return file, nil
+}
+
+func (dl *GitHubContentFileDownloader) downloadGitHubContentFile(ctx context.Context, param *domain.GitHubContentFileParam) (*domain.GitHubContentFile, error) {
 	if !param.Private {
 		// https://github.com/aquaproj/aqua/issues/391
 		body, _, err := dl.http.Download(ctx, fmt.Sprintf(
