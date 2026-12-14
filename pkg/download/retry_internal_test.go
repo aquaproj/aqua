@@ -220,6 +220,23 @@ func Test_retryReader(t *testing.T) { //nolint:funlen
 	}
 }
 
+func Test_retryReader_errorIsSticky(t *testing.T) {
+	t.Parallel()
+	const content = "0123456789abcdefghijklmnopqrstuvwxyz"
+	logger := slog.New(slog.DiscardHandler)
+	open, _ := openers(full(strings.ToUpper(content)))
+	r := newRetryReader(t.Context(), logger, newFailingBody(content, 15, false), open)
+	r.wait = noWait
+	if _, err := readAllWithBuffer(r, 3); !errors.Is(err, errFileChanged) {
+		t.Fatalf("wanted %v, got %v", errFileChanged, err)
+	}
+	// Reading on must not return the rest of the new version of the file.
+	n, err := r.Read(make([]byte, 10))
+	if n != 0 || !errors.Is(err, errFileChanged) {
+		t.Fatalf("wanted 0 bytes and %v, got %d bytes and %v", errFileChanged, n, err)
+	}
+}
+
 // readAllWithBuffer reads r with a buffer of the given size, like io.Copy does with its own.
 func readAllWithBuffer(r io.Reader, size int) (string, error) {
 	var out bytes.Buffer

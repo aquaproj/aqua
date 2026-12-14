@@ -55,12 +55,7 @@ func (dl *ChecksumDownloaderImpl) DownloadChecksum(ctx context.Context, logger *
 	if err != nil {
 		return rc, length, err
 	}
-	retryLogger := logger.With(
-		"package_name", pkg.Package.Name,
-		"package_version", pkg.Package.Version,
-		"file", "checksum file",
-	)
-	return withRetry(ctx, retryLogger, rc, func(ctx context.Context) (io.ReadCloser, error) {
+	return withRetry(ctx, logger.With(checksumLogAttrs(rt, pkg)...), rc, func(ctx context.Context) (io.ReadCloser, error) {
 		rc, _, err := dl.downloadChecksum(ctx, logger, rt, pkg)
 		if err != nil {
 			if rc != nil {
@@ -70,6 +65,29 @@ func (dl *ChecksumDownloaderImpl) DownloadChecksum(ctx context.Context, logger *
 		}
 		return rc, nil
 	}), length, nil
+}
+
+// checksumLogAttrs returns what to log about a checksum file being downloaded.
+func checksumLogAttrs(rt *runtime.Runtime, pkg *config.Package) []any {
+	pkgInfo := pkg.PackageInfo
+	file := &File{
+		Type:      pkgInfo.Checksum.Type,
+		RepoOwner: pkgInfo.RepoOwner,
+		RepoName:  pkgInfo.RepoName,
+		Version:   pkg.Package.Version,
+	}
+	if registry.OnInstanceType(pkgInfo.Checksum.Type) {
+		file.Host = pkgInfo.GetHost()
+	}
+	// The download has already rendered these, so they don't fail here.
+	if pkgInfo.Checksum.Type == config.PkgInfoTypeHTTP {
+		u, _ := pkg.RenderChecksumURL(rt)
+		file.URL = u
+	} else {
+		asset, _ := pkg.RenderChecksumFileName(rt)
+		file.Asset = asset
+	}
+	return fileLogAttrs(file)
 }
 
 // GetReleaseAssets retrieves all asset digests from a GitHub Release.

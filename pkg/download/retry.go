@@ -57,6 +57,12 @@ type retryReader struct {
 	read    int64
 	hash    hash.Hash
 	retries int
+	// pending is a read error that came with data. It's handled on the next Read.
+	pending error
+	// err is the error that ended the download. Every later Read returns it, so
+	// that a caller reading on never gets bytes of another version of the file or
+	// an io.EOF that makes a truncated file look complete.
+	err error
 }
 
 func newRetryReader(ctx context.Context, logger *slog.Logger, body io.ReadCloser, open opener) *retryReader {
@@ -71,8 +77,16 @@ func newRetryReader(ctx context.Context, logger *slog.Logger, body io.ReadCloser
 }
 
 func (r *retryReader) Read(p []byte) (int, error) {
+	if r.err != nil {
+		return 0, r.err
+	}
 	for {
-		n, err := r.body.Read(p)
+		var n int
+		err := r.pending
+		r.pending = nil
+		if err == nil {
+			n, err = r.body.Read(p)
+		}
 		if n > 0 {
 			r.hash.Write(p[:n])
 			r.read += int64(n)
@@ -82,10 +96,12 @@ func (r *retryReader) Read(p []byte) (int, error) {
 		}
 		if n > 0 {
 			// Retrying here would read into p again and overwrite the bytes just read.
-			// The error comes back on the next Read, which retries then.
+			// The next Read retries.
+			r.pending = err
 			return n, nil
 		}
 		if rErr := r.retry(err); rErr != nil {
+			r.err = rErr
 			return 0, rErr
 		}
 	}
