@@ -53,14 +53,11 @@ type ChecksumDownloader interface {
 func (dl *ChecksumDownloaderImpl) DownloadChecksum(ctx context.Context, logger *slog.Logger, rt *runtime.Runtime, pkg *config.Package) (io.ReadCloser, int64, error) {
 	rc, length, err := dl.downloadChecksum(ctx, logger, rt, pkg)
 	if err != nil {
-		return rc, length, err
+		return nil, 0, err
 	}
 	return withRetry(ctx, logger.With(checksumLogAttrs(rt, pkg)...), rc, func(ctx context.Context) (io.ReadCloser, error) {
 		rc, _, err := dl.downloadChecksum(ctx, logger, rt, pkg)
 		if err != nil {
-			if rc != nil {
-				rc.Close()
-			}
 			return nil, err
 		}
 		return rc, nil
@@ -125,7 +122,7 @@ func (dl *ChecksumDownloaderImpl) downloadChecksum(ctx context.Context, logger *
 		}
 		rc, code, err := dl.http.Download(ctx, u)
 		if err != nil {
-			return rc, code, fmt.Errorf("download a checksum file: %w", slogerr.With(err,
+			return nil, 0, fmt.Errorf("download a checksum file: %w", slogerr.With(err,
 				"download_url", u))
 		}
 		return rc, code, nil
@@ -153,7 +150,7 @@ func (dl *ChecksumDownloaderImpl) downloadForgeChecksum(ctx context.Context, rt 
 	}
 	rc, code, err := dl.http.Download(ctx, u)
 	if err != nil {
-		return rc, code, fmt.Errorf("download a checksum file: %w", slogerr.With(err,
+		return nil, 0, fmt.Errorf("download a checksum file: %w", slogerr.With(err,
 			"download_url", u))
 	}
 	return rc, code, nil

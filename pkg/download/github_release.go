@@ -63,9 +63,6 @@ func (dl *GitHubReleaseDownloader) DownloadGitHubRelease(ctx context.Context, lo
 		if err == nil {
 			return b, length, nil
 		}
-		if b != nil {
-			b.Close()
-		}
 		slogerr.WithError(logger, err).Debug("failed to download an asset from GitHub Release without GitHub API. Try again with GitHub API",
 			"repo_owner", param.RepoOwner,
 			"repo_name", param.RepoName,
@@ -91,9 +88,6 @@ func (dl *GitHubReleaseDownloader) DownloadGitHubRelease(ctx context.Context, lo
 	}
 	b, length, err := dl.http.Download(ctx, redirectURL)
 	if err != nil {
-		if b != nil {
-			b.Close()
-		}
 		return nil, 0, fmt.Errorf("download asset from redirect URL: %w", err)
 	}
 	return b, length, nil
