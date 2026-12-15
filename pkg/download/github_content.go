@@ -65,9 +65,6 @@ func (dl *GitHubContentFileDownloader) downloadGitHubContentFile(ctx context.Con
 				ReadCloser: body,
 			}, nil
 		}
-		if body != nil {
-			body.Close()
-		}
 	}
 
 	file, resp, err := dl.github.DownloadContents(ctx, param.RepoOwner, param.RepoName, param.Path, &github.RepositoryContentGetOptions{

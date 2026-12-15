@@ -52,7 +52,7 @@ type ClientAPI interface {
 func (dl *Downloader) ReadCloser(ctx context.Context, logger *slog.Logger, file *File) (io.ReadCloser, int64, error) {
 	rc, length, err := dl.readCloser(ctx, logger, file)
 	if err != nil {
-		return rc, length, err
+		return nil, 0, err
 	}
 	if file.Type == config.PkgInfoTypeGitHubContent {
 		// DownloadGitHubContentFile retries the body itself.
@@ -61,9 +61,6 @@ func (dl *Downloader) ReadCloser(ctx context.Context, logger *slog.Logger, file 
 	return withRetry(ctx, logger.With(fileLogAttrs(file)...), rc, func(ctx context.Context) (io.ReadCloser, error) {
 		rc, _, err := dl.readCloser(ctx, logger, file)
 		if err != nil {
-			if rc != nil {
-				rc.Close()
-			}
 			return nil, err
 		}
 		return rc, nil
@@ -117,7 +114,7 @@ func (dl *Downloader) readCloser(ctx context.Context, logger *slog.Logger, file 
 func (dl *Downloader) downloadURL(ctx context.Context, u string) (io.ReadCloser, int64, error) {
 	rc, code, err := dl.http.Download(ctx, u)
 	if err != nil {
-		return rc, code, fmt.Errorf("download a package: %w", slogerr.With(err,
+		return nil, 0, fmt.Errorf("download a package: %w", slogerr.With(err,
 			"download_url", u))
 	}
 	return rc, code, nil

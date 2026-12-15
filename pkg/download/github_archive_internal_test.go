@@ -35,8 +35,8 @@ func (b *archiveBody) Close() error {
 
 // archiveResult is what fakeArchiveHTTP returns for a URL.
 type archiveResult struct {
-	// body is returned as the response body, with err if err isn't nil.
-	// nil means no body is returned.
+	// body is returned as the response body if err is nil.
+	// Like HTTPDownloader, no body is returned with an error.
 	body *archiveBody
 	err  error
 }
@@ -53,10 +53,10 @@ func (f *fakeArchiveHTTP) Download(_ context.Context, u string) (io.ReadCloser, 
 	if !ok {
 		return nil, 0, errUnexpectedCall
 	}
-	if r.body == nil {
+	if r.err != nil {
 		return nil, 0, r.err
 	}
-	return r.body, 0, r.err
+	return r.body, 0, nil
 }
 
 // fakeArchiveGitHub implements only GetArchiveLink.
@@ -97,15 +97,14 @@ func checkReturnedArchiveBody(t *testing.T, rc io.ReadCloser, wantURL string) {
 	}
 }
 
-func TestDownloader_getReadCloserFromGitHubArchive(t *testing.T) { //nolint:funlen
+func TestDownloader_getReadCloserFromGitHubArchive(t *testing.T) {
 	t.Parallel()
 	data := []struct {
 		title string
-		// failed lists the URLs whose download fails. A URL in failedWithBody returns a body with the error.
-		failedWithBody []string
-		failed         []string
-		wantURL        string
-		wantRequested  []string
+		// failed lists the URLs whose download fails.
+		failed        []string
+		wantURL       string
+		wantRequested []string
 	}{
 		{
 			title:         "the tag URL succeeds",
@@ -113,22 +112,16 @@ func TestDownloader_getReadCloserFromGitHubArchive(t *testing.T) { //nolint:funl
 			wantRequested: []string{archiveTagURL},
 		},
 		{
-			title:          "the tag URL fails with a body",
-			failedWithBody: []string{archiveTagURL},
-			wantURL:        archiveRefURL,
-			wantRequested:  []string{archiveTagURL, archiveRefURL},
-		},
-		{
-			title:          "both URLs fail with a body",
-			failedWithBody: []string{archiveTagURL, archiveRefURL},
-			wantURL:        archiveLinkURL,
-			wantRequested:  []string{archiveTagURL, archiveRefURL, archiveLinkURL},
-		},
-		{
-			title:         "the tag URL fails without a body",
+			title:         "the tag URL fails",
 			failed:        []string{archiveTagURL},
 			wantURL:       archiveRefURL,
 			wantRequested: []string{archiveTagURL, archiveRefURL},
+		},
+		{
+			title:         "both URLs fail",
+			failed:        []string{archiveTagURL, archiveRefURL},
+			wantURL:       archiveLinkURL,
+			wantRequested: []string{archiveTagURL, archiveRefURL, archiveLinkURL},
 		},
 	}
 	for _, d := range data {
@@ -137,9 +130,6 @@ func TestDownloader_getReadCloserFromGitHubArchive(t *testing.T) { //nolint:funl
 			results := map[string]*archiveResult{}
 			for _, u := range []string{archiveTagURL, archiveRefURL, archiveLinkURL} {
 				results[u] = &archiveResult{body: newArchiveBody(u)}
-			}
-			for _, u := range d.failedWithBody {
-				results[u].err = errInvalidHTTPStatusCode
 			}
 			for _, u := range d.failed {
 				results[u] = &archiveResult{err: errInvalidHTTPStatusCode}
@@ -157,11 +147,6 @@ func TestDownloader_getReadCloserFromGitHubArchive(t *testing.T) { //nolint:funl
 			checkReturnedArchiveBody(t, rc, d.wantURL)
 			if strings.Join(httpDL.requested, "\n") != strings.Join(d.wantRequested, "\n") {
 				t.Fatalf("wanted requests %v, got %v", d.wantRequested, httpDL.requested)
-			}
-			for _, u := range d.failedWithBody {
-				if !results[u].body.closed {
-					t.Fatalf("the body of the failed download %s must be closed", u)
-				}
 			}
 		})
 	}
