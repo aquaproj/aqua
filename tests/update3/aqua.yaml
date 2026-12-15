@@ -1,6 +1,6 @@
 registries:
   - type: standard
-    ref: v4.604.1 # renovate: depName=aquaproj/aqua-registry
+    ref: v4.605.0 # renovate: depName=aquaproj/aqua-registry
 packages:
   - name: hashicorp/terraform
     version_expr: readFile(".terraform-version")
