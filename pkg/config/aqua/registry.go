@@ -113,7 +113,12 @@ func (r *Registry) CommitFilePath(rootDir, commit string) (string, error) {
 	if (len(commit) != sha1HexLen && len(commit) != sha256HexLen) || !isHex(commit) {
 		return "", errInvalidCommit
 	}
-	return filepath.Join(rootDir, "registries", "github_content_commit", "github.com", r.RepoOwner, r.RepoName, commit, r.Path), nil
+	base := filepath.Join(rootDir, "registries", "github_content_commit", "github.com")
+	p := filepath.Join(base, r.RepoOwner, r.RepoName, commit, r.Path)
+	if err := checkRegistryFilePath(base, p, r.RepoOwner, r.RepoName); err != nil {
+		return "", err
+	}
+	return p, nil
 }
 
 func isHex(s string) bool {
