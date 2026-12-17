@@ -119,7 +119,7 @@ func (c *Client) update(file, dir string, timestamp time.Time) error {
 		return fmt.Errorf("create a package metadata directory: %w", err)
 	}
 	timestampStr := FormatTime(timestamp)
-	if err := os.WriteFile(file, []byte(timestampStr+"\n"), filePermission); err != nil {
+	if err := os.WriteFile(file, []byte(timestampStr+"\n"), filePermission); err != nil { //nolint:gosec // group writable on purpose: see filePermission
 		return fmt.Errorf("create a package timestamp file: %w", err)
 	}
 	return nil
