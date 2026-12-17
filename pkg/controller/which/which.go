@@ -171,9 +171,7 @@ func (c *Controller) findExecFile(ctx context.Context, logger *slog.Logger, para
 	registries := map[string]*registry.Config{}
 
 	cacheKeys := map[string]map[string]struct{}{}
-	if err := c.setRegistryCacheKeys(cfg, cfgFilePath, rgPaths, cacheKeys); err != nil {
-		slogerr.WithError(logger, err).Warn("set registry cache keys")
-	}
+	c.setRegistryCacheKeys(logger, cfg, cfgFilePath, rgPaths, cacheKeys)
 
 	defer func() {
 		logger.Debug("updating registry cache")
@@ -209,7 +207,10 @@ func (c *Controller) findExecFileFromPkgs(ctx context.Context, logger *slog.Logg
 	return fallback, false, nil
 }
 
-func (c *Controller) setRegistryCacheKeys(cfg *aqua.Config, cfgFilePath string, rgPaths map[string]string, cacheKeys map[string]map[string]struct{}) error {
+// setRegistryCacheKeys collects the registry cache entries the packages of cfg use, so the others are cleaned.
+// A registry whose file path is invalid is skipped rather than stopping the loop:
+// a package that uses it fails when it is looked up, and the other packages' entries must be kept.
+func (c *Controller) setRegistryCacheKeys(logger *slog.Logger, cfg *aqua.Config, cfgFilePath string, rgPaths map[string]string, cacheKeys map[string]map[string]struct{}) {
 	for _, pkg := range cfg.Packages {
 		rg, ok := cfg.Registries[pkg.Registry]
 		if !ok {
@@ -222,7 +223,9 @@ func (c *Controller) setRegistryCacheKeys(cfg *aqua.Config, cfgFilePath string, 
 		if !ok {
 			p, err := rg.FilePath(c.rootDir, cfgFilePath)
 			if err != nil {
-				return fmt.Errorf("get a registry file path: %w", err)
+				slogerr.WithError(logger, err).Debug("skip a registry whose file path is invalid in the registry cache",
+					"registry_name", pkg.Registry)
+				continue
 			}
 			rgPath = p
 			rgPaths[pkg.Registry] = rgPath
@@ -236,7 +239,6 @@ func (c *Controller) setRegistryCacheKeys(cfg *aqua.Config, cfgFilePath string, 
 		}
 		keys[pkg.Name] = struct{}{}
 	}
-	return nil
 }
 
 func (c *Controller) findExecFileFromPkg(ctx context.Context, logger *slog.Logger, cfgFilePath string, cfg *aqua.Config, lk *lockState, rCache *registry.Cache, rgPaths map[string]string, registries map[string]*registry.Config, exeName string, pkg *aqua.Package, checksums *checksum.Checksums) (*FindResult, bool, error) { //nolint:cyclop

@@ -15,7 +15,7 @@ workflows:
         - 'actions/setup-go@v7.1.0'
         - 'aquaproj/aqua-installer@v4.2.1'
         - 'mxschmitt/action-tmate@v3.22'
-        - 'rhysd/action-setup-vim@v1.6.1'
+        - 'rhysd/action-setup-vim@v1.6.2'
     '.github/workflows/macos-test.yaml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.1.0'
@@ -89,9 +89,9 @@ dependencies:
         commit: 'sha1-7b6a61a73bbb9793cb80ad69b8dd8ac19261834c'
         owner_id: 17984549
         repo_id: 203994683
-    'rhysd/action-setup-vim@v1.6.1':
-        ref: 'v1.6.1'
-        commit: 'sha1-febef33995d6649302e9d88dda81e071b68f16a7'
+    'rhysd/action-setup-vim@v1.6.2':
+        ref: 'v1.6.2'
+        commit: 'sha1-6bdd3f21930f4d3603cae241f2addd0df566dad8'
         owner_id: 823277
         repo_id: 235934613
     'suzuki-shunsuke/actionlint-action@v0.2.2':

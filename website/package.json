@@ -42,7 +42,7 @@
     ]
   },
   "volta": {
-    "node": "24.23.0"
+    "node": "24.24.0"
   },
   "devDependencies": {
     "ts-node": "10.9.2",

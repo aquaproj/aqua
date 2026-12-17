@@ -75,7 +75,7 @@ func (c *Controller) Init(ctx context.Context, logger *slog.Logger, cfgFilePath 
 		}
 	}
 
-	registryVersion := "v4.602.0" // renovate: depName=aquaproj/aqua-registry
+	registryVersion := "v4.606.0" // renovate: depName=aquaproj/aqua-registry
 	release, _, err := c.github.GetLatestRelease(ctx, "aquaproj", "aqua-registry")
 	if err != nil {
 		slogerr.WithError(logger, err).Warn("get the latest release", "repo_owner", "aquaproj", "repo_name", "aqua-registry")
@@ -94,7 +94,7 @@ func (c *Controller) Init(ctx context.Context, logger *slog.Logger, cfgFilePath 
 			strings.Replace(importDirConfigTemplate, "%%STANDARD_REGISTRY_VERSION%%", registryVersion, 1),
 			"%%IMPORT_DIR%%", param.ImportDir, 1)
 	}
-	if err := os.WriteFile(cfgFilePath, []byte(cfgStr), osfile.FilePermission); err != nil {
+	if err := os.WriteFile(cfgFilePath, []byte(cfgStr), osfile.FilePermission); err != nil { //nolint:gosec // a configuration file people edit and commit, so it is readable
 		return fmt.Errorf("write a configuration file: %w", slogerr.With(err, "configuration_file_path", cfgFilePath))
 	}
 	return nil

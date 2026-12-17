@@ -75,12 +75,10 @@ func (is *Installer) download(ctx context.Context, logger *slog.Logger, param *D
 		return err //nolint:wrapcheck
 	}
 	body, cl, err := is.downloader.ReadCloser(ctx, logger, file)
-	if body != nil {
-		defer body.Close()
-	}
 	if err != nil {
 		return err //nolint:wrapcheck
 	}
+	defer body.Close()
 
 	var pb *progressbar.ProgressBar
 	if is.progressBar && cl != 0 {

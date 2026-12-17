@@ -12,12 +12,15 @@ import (
 
 	"github.com/aquaproj/aqua/v2/pkg/domain"
 	"github.com/aquaproj/aqua/v2/pkg/github"
+	"github.com/suzuki-shunsuke/go-retryablehttp"
 	"github.com/suzuki-shunsuke/slog-error/slogerr"
 )
 
 type GitHubReleaseDownloader struct {
 	github GitHubReleaseAPI
 	http   HTTPDownloader
+	// redirectClient downloads an asset from the URL the GitHub API redirects to.
+	redirectClient *http.Client
 }
 
 type GitHubReleaseAPI interface {
@@ -27,9 +30,23 @@ type GitHubReleaseAPI interface {
 
 func NewGitHubReleaseDownloader(gh GitHubReleaseAPI, httpDL HTTPDownloader) *GitHubReleaseDownloader {
 	return &GitHubReleaseDownloader{
-		github: gh,
-		http:   httpDL,
+		github:         gh,
+		http:           httpDL,
+		redirectClient: newRedirectClient(),
 	}
+}
+
+// newRedirectClient returns the client that downloads an asset from the URL the
+// GitHub API redirects to. It retries connection failures, 5xx and 429 like the
+// other requests, and sends no GitHub token, like http.DefaultClient.
+//
+// It logs nothing. The URL is pre-signed, and go-retryablehttp logs the whole URL,
+// query included, before every request with its default logger.
+func newRedirectClient() *http.Client {
+	c := retryablehttp.NewClient()
+	c.HTTPClient = http.DefaultClient
+	c.Logger = nil
+	return c.StandardClient()
 }
 
 func (dl *GitHubReleaseDownloader) DownloadGitHubRelease(ctx context.Context, logger *slog.Logger, param *domain.DownloadGitHubReleaseParam) (io.ReadCloser, int64, error) {
@@ -46,9 +63,6 @@ func (dl *GitHubReleaseDownloader) DownloadGitHubRelease(ctx context.Context, lo
 		if err == nil {
 			return b, length, nil
 		}
-		if b != nil {
-			b.Close()
-		}
 		slogerr.WithError(logger, err).Debug("failed to download an asset from GitHub Release without GitHub API. Try again with GitHub API",
 			"repo_owner", param.RepoOwner,
 			"repo_name", param.RepoName,
@@ -64,7 +78,7 @@ func (dl *GitHubReleaseDownloader) DownloadGitHubRelease(ctx context.Context, lo
 	if err != nil {
 		return nil, 0, err
 	}
-	body, redirectURL, err := dl.github.DownloadReleaseAsset(ctx, param.RepoOwner, param.RepoName, assetID, http.DefaultClient)
+	body, redirectURL, err := dl.github.DownloadReleaseAsset(ctx, param.RepoOwner, param.RepoName, assetID, dl.redirectClient)
 	if err != nil {
 		return nil, 0, fmt.Errorf("download the release asset (asset id: %d): %w", assetID, err)
 	}
@@ -74,9 +88,6 @@ func (dl *GitHubReleaseDownloader) DownloadGitHubRelease(ctx context.Context, lo
 	}
 	b, length, err := dl.http.Download(ctx, redirectURL)
 	if err != nil {
-		if b != nil {
-			b.Close()
-		}
 		return nil, 0, fmt.Errorf("download asset from redirect URL: %w", err)
 	}
 	return b, length, nil
