@@ -52,7 +52,7 @@ func (c *Controller) Init(logger *slog.Logger, cfgFilePath string) error {
 		return nil
 	}
 
-	if err := os.WriteFile(cfgFilePath, []byte(configTemplate), osfile.FilePermission); err != nil {
+	if err := os.WriteFile(cfgFilePath, []byte(configTemplate), osfile.FilePermission); err != nil { //nolint:gosec // a configuration file people edit and commit, so it is readable
 		return fmt.Errorf("write a policy file: %w", slogerr.With(err,
 			"policy_file_path", cfgFilePath,
 		))
