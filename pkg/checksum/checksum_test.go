@@ -47,7 +47,7 @@ func TestCalculator_Calculate(t *testing.T) {
 		t.Run(d.name, func(t *testing.T) {
 			t.Parallel()
 			filename := filepath.Join(t.TempDir(), "asset.tar.gz")
-			if err := os.WriteFile(filename, []byte(d.content), osfile.FilePermission); err != nil {
+			if err := os.WriteFile(filename, []byte(d.content), osfile.FilePermission); err != nil { //nolint:gosec // a test file in a temporary directory
 				t.Fatal(err)
 			}
 			c, err := calculator.Calculate(filename, d.algorithm)

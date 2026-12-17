@@ -121,7 +121,7 @@ func (c *Cache) Write(path string, b []byte) error {
 	if err := osfile.MkdirAll(filepath.Dir(path)); err != nil {
 		return fmt.Errorf("create the cache directory: %w", err)
 	}
-	if err := os.WriteFile(path, b, filePerm); err != nil {
+	if err := os.WriteFile(path, b, filePerm); err != nil { //nolint:gosec // a cache of public registry files, which every user of $AQUA_ROOT_DIR reads
 		return fmt.Errorf("write the cache file: %w", err)
 	}
 	return nil

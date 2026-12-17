@@ -18,7 +18,10 @@ type MockChecksumDownloader struct {
 }
 
 func (dl *MockChecksumDownloader) DownloadChecksum(ctx context.Context, logger *slog.Logger, rt *runtime.Runtime, pkg *config.Package) (io.ReadCloser, int64, error) {
-	return io.NopCloser(strings.NewReader(dl.Body)), dl.Code, dl.Err
+	if dl.Err != nil {
+		return nil, 0, dl.Err
+	}
+	return io.NopCloser(strings.NewReader(dl.Body)), dl.Code, nil
 }
 
 func (dl *MockChecksumDownloader) GetReleaseAssets(ctx context.Context, logger *slog.Logger, pkg *config.Package) (domain.ReleaseAssets, error) {

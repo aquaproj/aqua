@@ -270,6 +270,12 @@ func (r *Registries) Get(ctx context.Context, logger *slog.Logger, name string) 
 }
 
 func (r *Registries) install(ctx context.Context, logger *slog.Logger, rgst *aqua.Registry) (*registry.Config, error) {
+	// Validate the registry before anything uses its fields, such as the request
+	// resolving its ref to a commit, which would otherwise send fields that the
+	// installer later rejects.
+	if err := rgst.Validate(); err != nil {
+		return nil, fmt.Errorf("validate the registry: %w", err)
+	}
 	key := LockFileRegistry(rgst)
 	if key == nil {
 		return r.installer.InstallRegistry(ctx, logger, rgst, r.cfgFilePath, checksum.New()) //nolint:wrapcheck

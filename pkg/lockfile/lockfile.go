@@ -232,6 +232,16 @@ func (r *Registry) SameFile(other *Registry) bool {
 		r.Ref == other.Ref && r.Path == other.Path
 }
 
+// New creates an empty lock file.
+func New() *LockFile {
+	return &LockFile{
+		SchemaVersion: SchemaVersion,
+		Metadata: &Metadata{
+			Description: "This file is managed by aqua. Don't edit this file directly.",
+		},
+	}
+}
+
 // FindRegistry returns the recorded checksum of the registry file rgst names, or nil.
 func (lf *LockFile) FindRegistry(rgst *Registry) *Registry {
 	if lf == nil {
@@ -346,16 +356,6 @@ type File struct {
 	Src  string `json:"src,omitempty"`
 }
 
-// New creates an empty lock file.
-func New() *LockFile {
-	return &LockFile{
-		SchemaVersion: SchemaVersion,
-		Metadata: &Metadata{
-			Description: "This file is managed by aqua. Don't edit this file directly.",
-		},
-	}
-}
-
 // Read parses a lock file.
 func Read(r io.Reader) (*LockFile, error) {
 	lf := &LockFile{}
@@ -405,7 +405,7 @@ func Write(path string, lf *LockFile) error {
 	if err != nil {
 		return fmt.Errorf("marshal the lock file: %w", err)
 	}
-	if err := os.WriteFile(path, append(b, '\n'), filePerm); err != nil {
+	if err := os.WriteFile(path, append(b, '\n'), filePerm); err != nil { //nolint:gosec // the lock file is committed to git, so it is readable
 		return fmt.Errorf("write the lock file: %w", err)
 	}
 	return nil

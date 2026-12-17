@@ -65,7 +65,7 @@ func WriteFiles(t *testing.T, dir string, files map[string]string, dirs ...strin
 		if err := osfile.MkdirAll(filepath.Dir(p)); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(body), osfile.FilePermission); err != nil {
+		if err := os.WriteFile(p, []byte(body), osfile.FilePermission); err != nil { //nolint:gosec // a test file in a temporary directory
 			t.Fatal(err)
 		}
 	}
