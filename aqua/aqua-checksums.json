@@ -1,33 +1,33 @@
 {
   "checksums": [
     {
-      "id": "github_release/github.com/golangci/golangci-lint/v2.15.0/golangci-lint-2.15.0-darwin-amd64.tar.gz",
-      "checksum": "767B899A28285E88DED2823D5DCC4BC5EF681173EB2D80F029A7B17EE4ECE3B8",
+      "id": "github_release/github.com/golangci/golangci-lint/v2.16.0/golangci-lint-2.16.0-darwin-amd64.tar.gz",
+      "checksum": "7710AB59DE86192B35EC8426689C2F872A76EE4BD9BB32D1B5250A46BCDBE073",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/golangci/golangci-lint/v2.15.0/golangci-lint-2.15.0-darwin-arm64.tar.gz",
-      "checksum": "D1E409481A8CA846C4BC97E781EB5CB1BD5C23353A0B3977A1CBDA1B1B6447D5",
+      "id": "github_release/github.com/golangci/golangci-lint/v2.16.0/golangci-lint-2.16.0-darwin-arm64.tar.gz",
+      "checksum": "8F3104E0D219EAB74E020263CC3B7A19F5B8868BBF4778CCCE2EAAA86BFE5BCF",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/golangci/golangci-lint/v2.15.0/golangci-lint-2.15.0-linux-amd64.tar.gz",
-      "checksum": "9B7FE6A6BF6334B98DECF8D86B11415EA7889AFDABDD1959FDCE23AF2A9EBCEA",
+      "id": "github_release/github.com/golangci/golangci-lint/v2.16.0/golangci-lint-2.16.0-linux-amd64.tar.gz",
+      "checksum": "9BB2F6F4A1D527A30F4DBF185EFCB6435E86578F3BEF62EB0A476467CA15E758",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/golangci/golangci-lint/v2.15.0/golangci-lint-2.15.0-linux-arm64.tar.gz",
-      "checksum": "B4D8F17068B35EE6060CC2F69A16FB48740D706FBBA81661C318649C114A6998",
+      "id": "github_release/github.com/golangci/golangci-lint/v2.16.0/golangci-lint-2.16.0-linux-arm64.tar.gz",
+      "checksum": "528FD13315D32C624407CBD1F8E0193CBB469C3911FF5C998FBC5A40091E1066",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/golangci/golangci-lint/v2.15.0/golangci-lint-2.15.0-windows-amd64.zip",
-      "checksum": "CD7EA6063C95DE245E17E5246E42BDC14BB221792C429DBD239AB3A6ADE6CA6A",
+      "id": "github_release/github.com/golangci/golangci-lint/v2.16.0/golangci-lint-2.16.0-windows-amd64.zip",
+      "checksum": "56481ABA18CD0C47D93598C85E369090375E83C0EE1DA0B4E08F381D6CEC8219",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/golangci/golangci-lint/v2.15.0/golangci-lint-2.15.0-windows-arm64.zip",
-      "checksum": "4FB8988ABF186158E30AF1B8A0FB3671CF2CB02BC91D7E6CE6996F4C1E922E9A",
+      "id": "github_release/github.com/golangci/golangci-lint/v2.16.0/golangci-lint-2.16.0-windows-arm64.zip",
+      "checksum": "F0441AB6D2510278E337EF9E5D62AD4E5BCC3FFC52828016054A19750448E420",
       "algorithm": "sha256"
     },
     {
