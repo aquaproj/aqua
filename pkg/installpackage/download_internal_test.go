@@ -36,7 +36,7 @@ func (u *writeUnarchiver) Unarchive(_ context.Context, _ *slog.Logger, _ *unarch
 	if err := os.MkdirAll(filepath.Dir(p), dirPerm); err != nil {
 		return err //nolint:wrapcheck
 	}
-	return os.WriteFile(p, []byte("gh"), dirPerm) //nolint:wrapcheck
+	return os.WriteFile(p, []byte("gh"), dirPerm) //nolint:wrapcheck,gosec // an executable in a temporary directory
 }
 
 const dirPerm = 0o755
@@ -137,7 +137,7 @@ func TestInstaller_unarchive_destExists(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(exePath), dirPerm); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(exePath, []byte("installed by someone else"), dirPerm); err != nil {
+	if err := os.WriteFile(exePath, []byte("installed by someone else"), dirPerm); err != nil { //nolint:gosec // an executable in a temporary directory
 		t.Fatal(err)
 	}
 

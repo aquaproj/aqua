@@ -24,7 +24,7 @@ func (c *Controller) initConfig(args ...string) error {
 	if len(args) == 0 {
 		return errors.New("package name is required")
 	}
-	if err := os.WriteFile("aqua-generate-registry.yaml", []byte(strings.Replace(template, "%%PACKAGE%%", args[0], 1)), osfile.FilePermission); err != nil {
+	if err := os.WriteFile("aqua-generate-registry.yaml", []byte(strings.Replace(template, "%%PACKAGE%%", args[0], 1)), osfile.FilePermission); err != nil { //nolint:gosec // a configuration file people edit and commit, so it is readable
 		return fmt.Errorf("write aqua-generate-registry.yaml: %w", err)
 	}
 	return nil
