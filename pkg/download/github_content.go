@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/aquaproj/aqua/v2/pkg/domain"
@@ -56,10 +57,7 @@ func (dl *GitHubContentFileDownloader) DownloadGitHubContentFile(ctx context.Con
 func (dl *GitHubContentFileDownloader) downloadGitHubContentFile(ctx context.Context, param *domain.GitHubContentFileParam) (*domain.GitHubContentFile, error) {
 	if !param.Private {
 		// https://github.com/aquaproj/aqua/issues/391
-		body, _, err := dl.http.Download(ctx, fmt.Sprintf(
-			"https://raw.githubusercontent.com/%s/%s/%s/%s",
-			param.RepoOwner, param.RepoName, param.Ref, param.Path,
-		))
+		body, _, err := dl.http.Download(ctx, rawGitHubContentURL(param))
 		if err == nil {
 			return &domain.GitHubContentFile{
 				ReadCloser: body,
@@ -80,4 +78,26 @@ func (dl *GitHubContentFileDownloader) downloadGitHubContentFile(ctx context.Con
 	return &domain.GitHubContentFile{
 		ReadCloser: file,
 	}, nil
+}
+
+// rawGitHubContentURL returns the URL of a file on raw.githubusercontent.com.
+// Each segment of the fields is escaped, so a field can't change the structure of the URL,
+// for instance by starting the query with '?'.
+func rawGitHubContentURL(param *domain.GitHubContentFileParam) string {
+	return "https://raw.githubusercontent.com/" + strings.Join([]string{
+		escapePathSegments(param.RepoOwner),
+		escapePathSegments(param.RepoName),
+		escapePathSegments(param.Ref),
+		escapePathSegments(param.Path),
+	}, "/")
+}
+
+// escapePathSegments escapes each '/' separated segment of p as a URL path segment.
+// '/' is kept, so a ref or a path with directories maps to the same URL as before.
+func escapePathSegments(p string) string {
+	segments := strings.Split(p, "/")
+	for i, s := range segments {
+		segments[i] = url.PathEscape(s)
+	}
+	return strings.Join(segments, "/")
 }

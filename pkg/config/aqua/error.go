@@ -16,4 +16,16 @@ var (
 	errRefIsRequired = errors.New("ref is required for github_content registry")
 	// errRefCannotBeMainOrMaster is returned when github_content registry uses unstable refs
 	errRefCannotBeMainOrMaster = errors.New("ref cannot be 'main' or 'master' for github_content registry")
+	// errForbiddenCharacter is returned when a field of a github_content registry contains a character
+	// that would change the URL or the file path the field is joined into
+	errForbiddenCharacter = errors.New("must not contain '?', '#', '\\' or control characters")
+	// errSlashInRepoSegment is returned when repo_owner or repo_name of a github_content registry contains '/'
+	errSlashInRepoSegment = errors.New("must not contain '/'")
+	// errDotRepoSegment is returned when repo_owner or repo_name of a github_content registry is '.' or '..'
+	errDotRepoSegment = errors.New("must not be '.' or '..'")
+	// errDotDotSegment is returned when ref or path of a github_content registry has '..' as a segment
+	errDotDotSegment = errors.New("must not contain '..' as a path segment")
+	// errRegistryFilePathOutside is returned when the file path of a github_content registry
+	// is outside the directory of its repository
+	errRegistryFilePathOutside = errors.New("the registry file path is outside the registry's directory")
 )

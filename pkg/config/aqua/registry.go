@@ -1,7 +1,9 @@
 package aqua
 
 import (
+	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/aquaproj/aqua/v2/pkg/osfile"
 	"github.com/suzuki-shunsuke/slog-error/slogerr"
@@ -76,9 +78,32 @@ func (r *Registry) FilePath(rootDir, cfgFilePath string) (string, error) {
 	case RegistryTypeLocal:
 		return osfile.Abs(filepath.Dir(cfgFilePath), r.Path), nil
 	case RegistryTypeGitHubContent:
-		return filepath.Join(rootDir, "registries", r.Type, "github.com", r.RepoOwner, r.RepoName, r.Ref, r.Path), nil
+		base := filepath.Join(rootDir, "registries", r.Type, "github.com")
+		p := filepath.Join(base, r.RepoOwner, r.RepoName, r.Ref, r.Path)
+		if err := checkRegistryFilePath(base, p, r.RepoOwner, r.RepoName); err != nil {
+			return "", err
+		}
+		return p, nil
 	}
 	return "", errInvalidRegistryType
+}
+
+// checkRegistryFilePath checks that p, the path a github_content registry is stored at,
+// is under base/owner/repo.
+// base must not be built from the registry's fields, because a field that escapes
+// would move base along with p.
+// It is the last line of defence: validateGitHubContent rejects the values that would
+// make p escape, but not every caller validates the registry before getting its path.
+func checkRegistryFilePath(base, p, owner, repo string) error {
+	rel, err := filepath.Rel(base, p)
+	if err != nil {
+		return slogerr.With(errRegistryFilePathOutside, "registry_file_path", p) //nolint:wrapcheck
+	}
+	elems := strings.Split(filepath.ToSlash(rel), "/")
+	if len(elems) < 3 || elems[0] != owner || elems[1] != repo {
+		return slogerr.With(errRegistryFilePathOutside, "registry_file_path", p) //nolint:wrapcheck
+	}
+	return nil
 }
 
 // validateLocal validates a local registry configuration.
@@ -105,5 +130,57 @@ func (r *Registry) validateGitHubContent() error {
 	if r.Ref == "main" || r.Ref == "master" {
 		return errRefCannotBeMainOrMaster
 	}
+	// The fields are joined into both a URL and a file path.
+	// Reject the values that would make the two point at different files,
+	// or make the file path escape the registry's directory.
+	for _, f := range []struct {
+		name    string
+		value   string
+		segment bool
+	}{
+		{name: "repo_owner", value: r.RepoOwner, segment: true},
+		{name: "repo_name", value: r.RepoName, segment: true},
+		{name: "ref", value: r.Ref},
+		{name: "path", value: r.Path},
+	} {
+		if err := validateGitHubContentField(f.value, f.segment); err != nil {
+			return slogerr.With(fmt.Errorf("invalid %s of github_content registry: %w", f.name, err), //nolint:wrapcheck
+				"field", f.name, "value", f.value)
+		}
+	}
 	return nil
+}
+
+// validateGitHubContentField validates a field of a github_content registry.
+// A segment field (repo_owner and repo_name) must be a single path segment.
+// Other fields (ref and path) may contain '/', but not '..' as a segment.
+func validateGitHubContentField(value string, segment bool) error {
+	if strings.ContainsFunc(value, isForbiddenGitHubContentRune) {
+		return errForbiddenCharacter
+	}
+	if segment {
+		if strings.Contains(value, "/") {
+			return errSlashInRepoSegment
+		}
+		if value == "." || value == ".." {
+			return errDotRepoSegment
+		}
+		return nil
+	}
+	for elem := range strings.SplitSeq(value, "/") {
+		if elem == ".." {
+			return errDotDotSegment
+		}
+	}
+	return nil
+}
+
+// isForbiddenGitHubContentRune reports whether c must not appear in a field of a github_content registry.
+// '?' and '#' end the path of a URL, and '\' is a path separator on Windows.
+func isForbiddenGitHubContentRune(c rune) bool {
+	switch c {
+	case '?', '#', '\\':
+		return true
+	}
+	return c < 0x20 || c == 0x7f
 }

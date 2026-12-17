@@ -39,21 +39,21 @@ func (is *Installer) getGitHubContentRegistry(ctx context.Context, logger *slog.
 		}
 	}
 
-	// WriteFile applies the permissions only when it creates the file, so the
-	// file must not be created before it. Creating it first left every registry
-	// file at 0644 rather than the 0600 intended here.
-	if err := os.WriteFile(registryFilePath, content, registryFilePermission); err != nil {
-		return nil, fmt.Errorf("write the configuration file: %w", err)
-	}
+	// Parse the content before writing it, so content that isn't a registry is never left on disk.
 	registryContent := &registry.Config{}
 	if isJSON(registryFilePath) {
 		if err := json.Unmarshal(content, registryContent); err != nil {
 			return nil, fmt.Errorf("parse the registry configuration file as JSON: %w", err)
 		}
-		return registryContent, nil
-	}
-	if err := yaml.Unmarshal(content, registryContent); err != nil {
+	} else if err := yaml.Unmarshal(content, registryContent); err != nil {
 		return nil, fmt.Errorf("parse the registry configuration file as YAML: %w", err)
+	}
+
+	// WriteFile applies the permissions only when it creates the file, so the
+	// file must not be created before it. Creating it first left every registry
+	// file at 0644 rather than the 0600 intended here.
+	if err := os.WriteFile(registryFilePath, content, registryFilePermission); err != nil {
+		return nil, fmt.Errorf("write the configuration file: %w", err)
 	}
 	return registryContent, nil
 }
