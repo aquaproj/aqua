@@ -201,38 +201,38 @@
       "algorithm": "sha256"
     },
     {
-      "id": "http/nodejs.org/dist/v24.23.0/node-v24.23.0-darwin-arm64.tar.gz",
-      "checksum": "FCEEEBF57C1F4F18AA6AA92114E60E3A55FA8A31210FFFAC52A2886B24A957C6",
+      "id": "http/nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-arm64.tar.gz",
+      "checksum": "A729E07B7A04780EAF657544AB0A6D6C25A64A06F835CBC4CAF50D9FE4126E14",
       "algorithm": "sha256"
     },
     {
-      "id": "http/nodejs.org/dist/v24.23.0/node-v24.23.0-darwin-x64.tar.gz",
-      "checksum": "FEA7684ED898B204119A840A8283E7062EB61C5A185C1965996D2EBFC36EF666",
+      "id": "http/nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-x64.tar.gz",
+      "checksum": "584E8EA7A28AE61BD74D550C23883026B6FEBF7C0DEF35588A0FF62128875272",
       "algorithm": "sha256"
     },
     {
-      "id": "http/nodejs.org/dist/v24.23.0/node-v24.23.0-linux-arm64.tar.gz",
-      "checksum": "BF65DA170E4379961830989F2AE8E56CC537797FF836568DA955EA66A267A7FD",
+      "id": "http/nodejs.org/dist/v24.24.0/node-v24.24.0-linux-arm64.tar.gz",
+      "checksum": "B6F6681E3560E4D61FFBCD6686E25640624276F4B6B28015647BBEEE0FB9A5A8",
       "algorithm": "sha256"
     },
     {
-      "id": "http/nodejs.org/dist/v24.23.0/node-v24.23.0-linux-x64.tar.gz",
-      "checksum": "87245483164E626BCC267117435D5642609C53DF37A26CC51D9545CC9956B49A",
+      "id": "http/nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.gz",
+      "checksum": "DDE10A3A9DC4B3A942ECD0AEF322DD9ED3AD869EEBE7988CFBA8101EFD6EA937",
       "algorithm": "sha256"
     },
     {
-      "id": "http/nodejs.org/dist/v24.23.0/node-v24.23.0-win-x64.zip",
-      "checksum": "7F8CB5585B380E593928948C25F94DEDEA987F5F5A8D51FBBF3B2A1511CC8772",
+      "id": "http/nodejs.org/dist/v24.24.0/node-v24.24.0-win-x64.zip",
+      "checksum": "97CDE0E6F2BFC44422CDB37EA507CA06F257B8BD70852EE532D44684E46561FC",
       "algorithm": "sha256"
     },
     {
-      "id": "http/unofficial-builds.nodejs.org/download/release/v24.23.0/node-v24.23.0-linux-arm64-musl.tar.gz",
-      "checksum": "E2E982C569BF36632C4EA1588512683479820E85E5BB15918EE1817F269F50E5",
+      "id": "http/unofficial-builds.nodejs.org/download/release/v24.24.0/node-v24.24.0-linux-arm64-musl.tar.gz",
+      "checksum": "95CDAD33DD2B3747250D46FF0E043C08BE465099690A7D5CE82D077662931049",
       "algorithm": "sha256"
     },
     {
-      "id": "http/unofficial-builds.nodejs.org/download/release/v24.23.0/node-v24.23.0-linux-x64-musl.tar.gz",
-      "checksum": "B666E8F21E391B25E6B88624B3A90AA73AAB995A9E045F51C7C06564B12BAC18",
+      "id": "http/unofficial-builds.nodejs.org/download/release/v24.24.0/node-v24.24.0-linux-x64-musl.tar.gz",
+      "checksum": "88493A09F6C2E5C1D9606B96A8920C09645CEF911C90C3A09EF37C9613D3D3F0",
       "algorithm": "sha256"
     },
     {
