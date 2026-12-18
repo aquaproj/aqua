@@ -77,6 +77,65 @@ packages: []
 			isErr:                    true,
 		},
 		{
+			// The registry without name isn't installed, so it isn't validated by the registry installer.
+			// The packages are updated before the registries, so their updates are kept.
+			name: "invalid registry without name",
+			rt: &runtime.Runtime{
+				GOOS:   osDarwin,
+				GOARCH: archArm64,
+			},
+			param: &config.Param{
+				CWD: pathWorkspace,
+			},
+			versions: map[string]string{
+				repoSuzukiTfcmt: "v4.0.0",
+			},
+			registries: map[string]*registry.Config{
+				regTypeStandard: {
+					PackageInfos: registry.PackageInfos{
+						{
+							Type:      pkgTypeGitHubRelease,
+							RepoOwner: repoOwnerSuzuki,
+							RepoName:  pkgNameTfcmt,
+							Asset:     tmplTfcmtAsset,
+						},
+					},
+				},
+			},
+			files: map[string]string{
+				pathWorkspaceYaml: `registries:
+- type: standard
+  ref: v4.0.0
+- type: github_content
+  repo_owner: aquaproj
+  repo_name: "aqua-registry/releases/latest?"
+  ref: v4.0.0
+  path: registry.yaml
+packages:
+- name: suzuki-shunsuke/tfcmt@v3.0.0
+`,
+			},
+			expFiles: map[string]string{
+				pathWorkspaceYaml: `registries:
+- type: standard
+  ref: v4.0.0
+- type: github_content
+  repo_owner: aquaproj
+  repo_name: "aqua-registry/releases/latest?"
+  ref: v4.0.0
+  path: registry.yaml
+packages:
+- name: suzuki-shunsuke/tfcmt@v4.0.0
+`,
+			},
+			releases: []*github.RepositoryRelease{
+				{
+					TagName: "v4.60.0",
+				},
+			},
+			isErr: true,
+		},
+		{
 			name: "only registry: ref main is updated",
 			param: &config.Param{
 				OnlyRegistry: true,
