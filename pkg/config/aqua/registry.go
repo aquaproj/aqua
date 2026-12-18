@@ -44,6 +44,22 @@ func (r *Registry) Validate() error {
 	}
 }
 
+// ValidateRepo validates repo_owner and repo_name of the registry with the same rules as Validate.
+// It is for the commands that pass only them to GitHub API, such as getting the latest release of the registry.
+// Unlike Validate, it doesn't check ref and path, so the commands can replace an invalid ref.
+func (r *Registry) ValidateRepo() error {
+	if r.RepoOwner == "" {
+		return errRepoOwnerIsRequired
+	}
+	if r.RepoName == "" {
+		return errRepoNameIsRequired
+	}
+	if err := validateNamedGitHubContentField("repo_owner", r.RepoOwner, true); err != nil {
+		return err
+	}
+	return validateNamedGitHubContentField("repo_name", r.RepoName, true)
+}
+
 // UnmarshalYAML implements custom YAML unmarshaling for Registry.
 // It handles the special case of 'standard' registry type with default values.
 func (r *Registry) UnmarshalYAML(unmarshal func(any) error) error {
@@ -143,10 +159,19 @@ func (r *Registry) validateGitHubContent() error {
 		{name: "ref", value: r.Ref},
 		{name: "path", value: r.Path},
 	} {
-		if err := validateGitHubContentField(f.value, f.segment); err != nil {
-			return slogerr.With(fmt.Errorf("invalid %s of github_content registry: %w", f.name, err), //nolint:wrapcheck
-				"field", f.name, "value", f.value)
+		if err := validateNamedGitHubContentField(f.name, f.value, f.segment); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// validateNamedGitHubContentField validates a field of a github_content registry
+// and returns an error that tells the field and its value.
+func validateNamedGitHubContentField(name, value string, segment bool) error {
+	if err := validateGitHubContentField(value, segment); err != nil {
+		return slogerr.With(fmt.Errorf("invalid %s of github_content registry: %w", name, err), //nolint:wrapcheck
+			"field", name, "value", value)
 	}
 	return nil
 }

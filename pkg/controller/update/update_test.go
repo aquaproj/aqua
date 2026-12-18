@@ -37,7 +37,138 @@ func TestController_Update(t *testing.T) { //nolint:funlen,maintidx
 		findResults    map[string]*which.FindResult
 		registries     map[string]*registry.Config
 		versions       map[string]string
+		// expGetLatestReleaseCalls is the expected number of calls of GetLatestRelease.
+		// It isn't checked if it's nil.
+		expGetLatestReleaseCalls *int32
 	}{
+		{
+			name: "only registry: invalid repo_name isn't passed to GitHub API",
+			param: &config.Param{
+				OnlyRegistry: true,
+			},
+			files: map[string]string{
+				pathWorkspaceYaml: `registries:
+- name: evil
+  type: github_content
+  repo_owner: aquaproj
+  repo_name: "aqua-registry/releases/latest?"
+  ref: v4.0.0
+  path: registry.yaml
+packages: []
+`,
+			},
+			expFiles: map[string]string{
+				pathWorkspaceYaml: `registries:
+- name: evil
+  type: github_content
+  repo_owner: aquaproj
+  repo_name: "aqua-registry/releases/latest?"
+  ref: v4.0.0
+  path: registry.yaml
+packages: []
+`,
+			},
+			releases: []*github.RepositoryRelease{
+				{
+					TagName: "v4.60.0",
+				},
+			},
+			expGetLatestReleaseCalls: new(int32(0)),
+			isErr:                    true,
+		},
+		{
+			// The registry without name isn't installed, so it isn't validated by the registry installer.
+			// The packages are updated before the registries, so their updates are kept.
+			name: "invalid registry without name",
+			rt: &runtime.Runtime{
+				GOOS:   osDarwin,
+				GOARCH: archArm64,
+			},
+			param: &config.Param{
+				CWD: pathWorkspace,
+			},
+			versions: map[string]string{
+				repoSuzukiTfcmt: "v4.0.0",
+			},
+			registries: map[string]*registry.Config{
+				regTypeStandard: {
+					PackageInfos: registry.PackageInfos{
+						{
+							Type:      pkgTypeGitHubRelease,
+							RepoOwner: repoOwnerSuzuki,
+							RepoName:  pkgNameTfcmt,
+							Asset:     tmplTfcmtAsset,
+						},
+					},
+				},
+			},
+			files: map[string]string{
+				pathWorkspaceYaml: `registries:
+- type: standard
+  ref: v4.0.0
+- type: github_content
+  repo_owner: aquaproj
+  repo_name: "aqua-registry/releases/latest?"
+  ref: v4.0.0
+  path: registry.yaml
+packages:
+- name: suzuki-shunsuke/tfcmt@v3.0.0
+`,
+			},
+			expFiles: map[string]string{
+				pathWorkspaceYaml: `registries:
+- type: standard
+  ref: v4.0.0
+- type: github_content
+  repo_owner: aquaproj
+  repo_name: "aqua-registry/releases/latest?"
+  ref: v4.0.0
+  path: registry.yaml
+packages:
+- name: suzuki-shunsuke/tfcmt@v4.0.0
+`,
+			},
+			releases: []*github.RepositoryRelease{
+				{
+					TagName: "v4.60.0",
+				},
+			},
+			isErr: true,
+		},
+		{
+			name: "only registry: ref main is updated",
+			param: &config.Param{
+				OnlyRegistry: true,
+			},
+			files: map[string]string{
+				pathWorkspaceYaml: `registries:
+- name: foo
+  type: github_content
+  repo_owner: aquaproj
+  repo_name: aqua-registry
+  ref: main
+  path: registry.yaml
+packages: []
+`,
+			},
+			expFiles: map[string]string{
+				pathWorkspaceYaml: `registries:
+- name: foo
+  type: github_content
+  repo_owner: aquaproj
+  repo_name: aqua-registry
+  ref: v4.60.0
+  path: registry.yaml
+packages: []
+`,
+			},
+			releases: []*github.RepositoryRelease{
+				{
+					TagName: "v4.60.0",
+				},
+			},
+			expGetLatestReleaseCalls: new(int32(1)),
+		},
 		{ //nolint:dupl
 			name: "update commands",
 			param: &config.Param{
@@ -534,24 +665,39 @@ packages:
 			}
 			fuzzyGetter := versiongetter.NewMockFuzzyGetter(d.versions)
 			ctrl := update.New(d.param, gh, configFinder, configReader, registryInstaller, d.rt, fuzzyGetter, fuzzyFinder, whichCtrl)
-			if err := ctrl.Update(ctx, logger, d.param); err != nil {
-				if d.isErr {
-					return
-				}
-				t.Fatal(err)
-			}
-			if d.isErr {
-				t.Fatal("error must be returned")
-			}
-			for path, expBody := range d.expFiles {
-				b, err := os.ReadFile(testutil.Abs(dir, path))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if diff := cmp.Diff(expBody, string(b)); diff != "" {
+			checkErr(t, ctrl.Update(ctx, logger, d.param), d.isErr)
+			if d.expGetLatestReleaseCalls != nil {
+				if diff := cmp.Diff(*d.expGetLatestReleaseCalls, gh.GetLatestReleaseCalls.Load()); diff != "" {
 					t.Fatal(diff)
 				}
 			}
+			checkFiles(t, dir, d.expFiles)
 		})
+	}
+}
+
+// checkErr checks if an error is returned as expected.
+// It doesn't stop the test when the error is expected, so the test can check what the command left.
+func checkErr(t *testing.T, err error, isErr bool) {
+	t.Helper()
+	if err != nil && !isErr {
+		t.Fatal(err)
+	}
+	if err == nil && isErr {
+		t.Fatal("error must be returned")
+	}
+}
+
+// checkFiles checks the contents of the files.
+func checkFiles(t *testing.T, dir string, expFiles map[string]string) {
+	t.Helper()
+	for path, expBody := range expFiles {
+		b, err := os.ReadFile(testutil.Abs(dir, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff(expBody, string(b)); diff != "" {
+			t.Fatal(diff)
+		}
 	}
 }

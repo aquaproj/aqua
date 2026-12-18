@@ -31,11 +31,81 @@ func TestController_UpdateChecksum(t *testing.T) { //nolint:funlen
 		// expChecksums are IDs that must appear in the checksum file the command
 		// writes next to the configuration file.
 		expChecksums []string
-		rt           *runtime.Runtime
-		chkDL        download.ChecksumDownloader
-		downloader   download.ClientAPI
-		isErr        bool
+		// unexpChecksums are IDs that must not appear in the checksum file.
+		unexpChecksums []string
+		// expRegistryDownloads is the expected number of calls of the registry downloader.
+		// It isn't checked if it's nil.
+		expRegistryDownloads *int32
+		rt                   *runtime.Runtime
+		chkDL                download.ChecksumDownloader
+		downloader           download.ClientAPI
+		isErr                bool
 	}{
+		{
+			name: "invalid registry without name isn't downloaded",
+			param: &config.Param{
+				All: true,
+			},
+			cfgFiles: []string{"aqua.yaml"},
+			expChecksums: []string{
+				"github_release/github.com/cli/cli/v2.17.0/",
+			},
+			unexpChecksums: []string{
+				"registries/github_content/",
+			},
+			expRegistryDownloads: new(int32(0)),
+			isErr:                true,
+			cfgReader: &reader.MockConfigReader{
+				Cfg: &aqua.Config{
+					Checksum: &aqua.Checksum{
+						Enabled: new(true),
+					},
+					Registries: aqua.Registries{
+						"": {
+							Type:      "github_content",
+							RepoOwner: "aquaproj",
+							RepoName:  "aqua-registry/contents/registry.yaml?ref=v4.0.0#",
+							Ref:       "v4.0.0",
+							Path:      "registry.yaml",
+						},
+					},
+					Packages: []*aqua.Package{
+						{
+							Name:     "cli/cli",
+							Version:  "v2.17.0",
+							Registry: "standard",
+						},
+					},
+				},
+			},
+			registryInstaller: &rgst.MockInstaller{
+				M: map[string]*registry.Config{
+					"standard": {
+						PackageInfos: registry.PackageInfos{
+							{
+								RepoOwner: "cli",
+								RepoName:  "cli",
+								Type:      "github_release",
+								Asset:     "gh_{{trimV .Version}}_{{.OS}}_{{.Arch}}.{{.Format}}",
+							},
+						},
+					},
+				},
+			},
+			registryDownloader: &domain.MockGitHubContentFileDownloader{
+				File: &domain.GitHubContentFile{
+					String: "packages: []\n",
+				},
+			},
+			rt: &runtime.Runtime{
+				GOOS:   "darwin",
+				GOARCH: "arm64",
+			},
+			chkDL: &download.MockChecksumDownloader{},
+			downloader: &download.Mock{
+				RC: io.NopCloser(strings.NewReader("hello")),
+			},
+		},
 		{
 			name: "normal",
 			param: &config.Param{
@@ -186,30 +256,53 @@ ed2ed654e1afb92e5292a43213e17ecb0fe0ec50c19fe69f0d185316a17d39fa  gh_2.17.0_linu
 			}
 			cfgFinder := &updatechecksum.MockConfigFinder{Files: cfgFiles}
 			ctrl := updatechecksum.New(d.param, cfgFinder, d.cfgReader, d.registryInstaller, d.rt, d.chkDL, d.downloader, d.registryDownloader, &updatechecksum.MockChecksumFileVerifier{})
-			if err := ctrl.UpdateChecksum(ctx, logger, d.param); err != nil {
-				if d.isErr {
-					return
-				}
+			err := ctrl.UpdateChecksum(ctx, logger, d.param)
+			if err != nil && !d.isErr {
 				t.Fatal(err)
 			}
-			if d.isErr {
+			if err == nil && d.isErr {
 				t.Fatal("error should be returned")
+			}
+			if d.expRegistryDownloads != nil {
+				checkRegistryDownloads(t, d.registryDownloader, *d.expRegistryDownloads)
 			}
 			// The checksums are written next to the configuration file. Without
 			// this the test only checks that the command doesn't fail, which it
 			// also doesn't when every checksum is silently discarded.
 			for _, f := range cfgFiles {
-				p := filepath.Join(filepath.Dir(f), "aqua-checksums.json")
-				b, err := os.ReadFile(p)
-				if err != nil {
-					t.Fatal(err)
-				}
-				for _, id := range d.expChecksums {
-					if !strings.Contains(string(b), id) {
-						t.Fatalf("%s doesn't have the checksum of %s: %s", p, id, string(b))
-					}
-				}
+				checkChecksumFile(t, filepath.Join(filepath.Dir(f), "aqua-checksums.json"), d.expChecksums, d.unexpChecksums)
 			}
 		})
+	}
+}
+
+// checkRegistryDownloads checks the number of calls of the registry downloader.
+func checkRegistryDownloads(t *testing.T, downloader updatechecksum.GitHubContentFileDownloader, exp int32) {
+	t.Helper()
+	m, ok := downloader.(*domain.MockGitHubContentFileDownloader)
+	if !ok {
+		t.Fatal("the registry downloader must be *domain.MockGitHubContentFileDownloader to check the number of calls")
+	}
+	if n := m.Calls.Load(); n != exp {
+		t.Fatalf("the registry downloader was called %d times, want %d", n, exp)
+	}
+}
+
+// checkChecksumFile checks that the checksum file has expIDs and doesn't have unexpIDs.
+func checkChecksumFile(t *testing.T, p string, expIDs, unexpIDs []string) {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range expIDs {
+		if !strings.Contains(string(b), id) {
+			t.Fatalf("%s doesn't have the checksum of %s: %s", p, id, string(b))
+		}
+	}
+	for _, id := range unexpIDs {
+		if strings.Contains(string(b), id) {
+			t.Fatalf("%s must not have the checksum of %s: %s", p, id, string(b))
+		}
 	}
 }
