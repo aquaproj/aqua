@@ -2,6 +2,7 @@ package which
 
 import (
 	"log/slog"
+	"path/filepath"
 	"testing"
 
 	"github.com/aquaproj/aqua/v2/pkg/config/aqua"
@@ -40,7 +41,7 @@ func TestController_setRegistryCacheKeys(t *testing.T) {
 	rgPaths := map[string]string{}
 	cacheKeys := map[string]map[string]struct{}{}
 	c.setRegistryCacheKeys(slog.New(slog.DiscardHandler), cfg, "/workspace/aqua.yaml", rgPaths, cacheKeys)
-	standardPath := "/root/.aqua/registries/github_content/github.com/aquaproj/aqua-registry/v4.606.0/registry.yaml"
+	standardPath := filepath.FromSlash("/root/.aqua/registries/github_content/github.com/aquaproj/aqua-registry/v4.606.0/registry.yaml")
 	exp := map[string]map[string]struct{}{
 		standardPath: {
 			"cli/cli":               {},

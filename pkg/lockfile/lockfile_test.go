@@ -233,6 +233,7 @@ func TestEntry_CheckCommands(t *testing.T) {
 		"the parent directory": {commands: []string{".."}, isErr: lockfile.ErrInvalidCommand},
 		"empty":                {commands: []string{""}, isErr: lockfile.ErrInvalidCommand},
 		"one bad among good":   {commands: []string{"gh", "../x"}, isErr: lockfile.ErrInvalidCommand},
+		"a control character":  {commands: []string{"gh\n"}, isErr: lockfile.ErrInvalidCommand},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

@@ -33,7 +33,7 @@ jobs:
       contents: read
       id-token: write
     with:
-      aqua_version: v2.66.3
+      aqua_version: v2.66.4
       aqua_packages: go-licenses
     secrets:
       TAKUMI_GUARD_BOT_ID: ${{secrets.TAKUMI_GUARD_BOT_ID}}
@@ -42,7 +42,7 @@ jobs:
     uses: suzuki-shunsuke/go-test-workflow/.github/workflows/test.yaml@ff8934b3958ec0c1b0a6fce445052e2d2a42e8c9 # v3.2.4
     needs: gomodule
     with:
-      aqua_version: v2.66.3
+      aqua_version: v2.66.4
       golangci-lint-timeout: 120s
       go-version-file: go.mod
       gomodule_artifact_name: gomodule
@@ -86,6 +86,34 @@ jobs:
             exit 1
           fi
 
+  # The unit tests on Linux never run the branches for Windows,
+  # such as how unarchive decides whether a path escapes the destination there.
+  # -race isn't given: it requires cgo on Windows, and the job on Linux runs it.
+  test-windows:
+    timeout-minutes: 30
+    runs-on: windows-2025
+    needs: gomodule
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Use only the modules downloaded in the gomodule job.
+      GOPROXY: "off"
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: suzuki-shunsuke/download-go-module-action/restore@v0.0.10
+
+      - run: go test ./...
+
   test-goreleaser:
     uses: ./.github/workflows/test-goreleaser.yaml
     needs: path-filter
@@ -122,7 +150,7 @@ jobs:
   test-workflow:
     uses: suzuki-shunsuke/test-workflow/.github/workflows/test.yaml@0b89b9b4314282810bc944364380568708208eaa # v0.0.2
     with:
-      aqua_version: v2.66.3
+      aqua_version: v2.66.4
     permissions:
       contents: read
       pull-requests: read

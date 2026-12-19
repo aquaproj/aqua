@@ -101,6 +101,11 @@ func lockedTarget(lf *lockfile.LockFile, cfg *aqua.Config, pkg *aqua.Package, rt
 	if err := aqua.ValidateVersion(pkg.Version); err != nil {
 		return nil, err //nolint:wrapcheck
 	}
+	// The aliases come from aqua.yaml and are joined into the paths of the links, which
+	// are created for every target, a pending one included, before it is installed.
+	if err := pkg.ValidateCommandAliases(); err != nil {
+		return nil, err //nolint:wrapcheck
+	}
 	entry := lf.Find(pkg.Name, pkg.Version, rt)
 	if entry == nil {
 		// Two different things look the same here, and the lock file tells them
@@ -244,6 +249,11 @@ func resolveLocked(ctx context.Context, logger *slog.Logger, src LockSource, t *
 	}
 	def, err := src.Locked(ctx, logger, t.Pkg.Package, t.Entry)
 	if err != nil {
+		return nil, err //nolint:wrapcheck
+	}
+	// The file names come from the registry's definition, and are joined into the paths
+	// of the links, which are created before the package is installed.
+	if err := def.PackageInfo().ValidateFileNames(); err != nil {
 		return nil, err //nolint:wrapcheck
 	}
 	return NewTarget(t.Pkg.Package, def, t.Pkg.Registry, rt)

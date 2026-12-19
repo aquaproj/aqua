@@ -293,6 +293,35 @@ func TestInstaller_InstallPackages_lockedReadFailure(t *testing.T) {
 	}
 }
 
+// badFileLockSource answers with a definition of gh whose files include a name that
+// isn't a plain name.
+type badFileLockSource struct{}
+
+func (badFileLockSource) Locked(ctx context.Context, logger *slog.Logger, pkg *aqua.Package, entry *lockfile.Entry) (*lockfile.Package, error) {
+	def, err := fakeLockSource{}.Locked(ctx, logger, pkg, entry)
+	if err != nil {
+		return nil, err
+	}
+	def.Files = append(def.Files, &lockfile.File{Name: "../../../.bashrc"})
+	return def, nil
+}
+
+// The file names of the registry's definition become links in $(aqua root-dir)/bin, so a
+// target with one that isn't a plain name doesn't come back.
+func TestInstaller_resolveLockedTargets_invalidFileName(t *testing.T) {
+	t.Parallel()
+	is := newLockTestInstaller()
+	got, _, failed := is.resolveLockedTargets(t.Context(), slog.New(slog.DiscardHandler), []*Target{
+		lockedTestTarget("gh"),
+	}, &ParamInstallPackages{LockSource: badFileLockSource{}})
+	if !failed {
+		t.Error("a definition with an invalid file name is a failure")
+	}
+	if len(got) != 0 {
+		t.Errorf("got %d targets, want none", len(got))
+	}
+}
+
 // lockTestRuntime returns the runtime a test installs for, and the name aqua gives the
 // link of a command in $(aqua root-dir)/bin. On Windows aqua makes the links as hard links
 // to aqua-proxy.exe, named after the command with .exe, and it knows where aqua-proxy.exe

@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
 
 	finder "github.com/aquaproj/aqua/v2/pkg/config-finder"
@@ -15,8 +17,9 @@ func TestParseGlobalConfigFilePaths(t *testing.T) {
 	t.Parallel()
 	data := []struct {
 		name string
-		env  string
-		exp  []string
+		// env is joined with the path list separator of the host OS.
+		env []string
+		exp []string
 	}{
 		{
 			name: "empty",
@@ -24,20 +27,29 @@ func TestParseGlobalConfigFilePaths(t *testing.T) {
 		},
 		{
 			name: "normal",
-			env:  ":/foo/bar:/yoo:/foo/bar",
-			exp:  []string{"/foo/bar", "/yoo"},
+			env:  []string{"", absPath("/foo/bar"), absPath("/yoo"), absPath("/foo/bar")},
+			exp:  []string{absPath("/foo/bar"), absPath("/yoo")},
 		},
 	}
-	pwd := "/home/foo"
+	pwd := absPath("/home/foo")
 	for _, d := range data {
 		t.Run(d.name, func(t *testing.T) {
 			t.Parallel()
-			paths := finder.ParseGlobalConfigFilePaths(pwd, d.env)
+			paths := finder.ParseGlobalConfigFilePaths(pwd, strings.Join(d.env, string(os.PathListSeparator)))
 			if !reflect.DeepEqual(d.exp, paths) {
 				t.Fatalf("wanted %+v, got %+v", d.exp, paths)
 			}
 		})
 	}
+}
+
+// absPath converts a slash-separated path starting with "/" to an absolute path
+// of the host OS. On Windows a path without a drive letter isn't absolute.
+func absPath(p string) string {
+	if runtime.GOOS == "windows" {
+		return `C:` + filepath.FromSlash(p)
+	}
+	return p
 }
 
 // requireNoConfigFileAbove reports a configuration file in a parent of dir.

@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/aquaproj/aqua/v2/pkg/config"
@@ -265,8 +266,8 @@ func TestPackageInfo_PkgPath(t *testing.T) { //nolint:funlen
 			if err != nil {
 				t.Fatal(err)
 			}
-			if pkgPath != d.exp {
-				t.Fatalf("wanted %v, got %v", d.exp, pkgPath)
+			if exp := filepath.FromSlash(d.exp); pkgPath != exp {
+				t.Fatalf("wanted %v, got %v", exp, pkgPath)
 			}
 		})
 	}
@@ -375,7 +376,7 @@ func TestPackage_ExePath_goBuildOutside(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if exp := "/tmp/aqua/pkgs/go_build/github.com/foo/bar/v1.0.0/bin/bar"; p != exp {
+	if exp := filepath.FromSlash("/tmp/aqua/pkgs/go_build/github.com/foo/bar/v1.0.0/bin/bar"); p != exp {
 		t.Fatalf("wanted %s, got %s", exp, p)
 	}
 }
@@ -397,6 +398,33 @@ func TestCheckPathUnder(t *testing.T) {
 		t.Run(d.p, func(t *testing.T) {
 			t.Parallel()
 			err := config.CheckPathUnder("pkgs/a/b", d.p)
+			if d.isErr != (err != nil) {
+				t.Fatalf("isErr %v, got %v", d.isErr, err)
+			}
+		})
+	}
+}
+
+func TestCheckDirectChild(t *testing.T) {
+	t.Parallel()
+	data := []struct {
+		dir   string
+		p     string
+		isErr bool
+	}{
+		{dir: "root/bin", p: "root/bin/gh", isErr: false},
+		{dir: "./dist/", p: "dist/gh", isErr: false},
+		{dir: "dist", p: "./dist/gh", isErr: false},
+		{dir: "root/bin", p: "root/bin/..foo", isErr: false},
+		{dir: "root/bin", p: "root/bin", isErr: true},
+		{dir: "root/bin", p: "root/bin/a/gh", isErr: true},
+		{dir: "root/bin", p: "root/x", isErr: true},
+		{dir: "root/bin", p: "root/bin/../../.bashrc", isErr: true},
+	}
+	for _, d := range data {
+		t.Run(d.dir+" "+d.p, func(t *testing.T) {
+			t.Parallel()
+			err := config.CheckDirectChild(d.dir, d.p)
 			if d.isErr != (err != nil) {
 				t.Fatalf("isErr %v, got %v", d.isErr, err)
 			}
