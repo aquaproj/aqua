@@ -1,0 +1,26 @@
+---
+# Temporary: run all the unit tests on Windows once to count the failures.
+# This pull request is closed without being merged.
+name: Windows unit test (temporary)
+on: pull_request
+permissions: {}
+jobs:
+  test:
+    timeout-minutes: 30
+    runs-on: windows-2025
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go test -count=1 ./... 2>&1 | tee test.log
+      - if: always()
+        run: grep -E '^(--- FAIL|FAIL|panic)' test.log || true

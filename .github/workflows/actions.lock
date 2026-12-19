@@ -25,6 +25,9 @@ workflows:
         - 'actions/setup-go@v7.1.0'
         - 'aquaproj/aqua-installer@v4.2.1'
     '.github/workflows/test.yaml': []
+    '.github/workflows/tmp-windows-unit-test.yaml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/setup-go@v7.1.0'
     '.github/workflows/watch-star.yaml':
         - 'suzuki-shunsuke/watch-star-action@v0.1.1'
     '.github/workflows/wc-integration-test.yaml':
