@@ -311,13 +311,13 @@ func resolveSymlinks(p string, windowsClean bool) (string, bool) {
 }
 
 // readSymlink returns the target of p if p is a symlink. It returns false
-// without an error if p is not a symlink or does not exist, in which case the
-// walk keeps p literally.
+// without an error if p is not a symlink, does not exist, or has a name that is
+// not a valid file name, in which case the walk keeps p literally.
 func readSymlink(p string) (string, bool, error) {
 	fi, err := os.Lstat(p)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-		// p does not exist, or a component before it is not a directory: the
-		// OS cannot follow p either.
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || invalidName(filepath.Base(p), err) {
+		// p does not exist, a component before it is not a directory, or p's
+		// name is not a valid file name: the OS cannot follow p either.
 		return "", false, nil
 	}
 	if err != nil {
@@ -334,6 +334,27 @@ func readSymlink(p string) (string, bool, error) {
 		return "", false, fmt.Errorf("read a symlink: %w", err)
 	}
 	return target, true, nil
+}
+
+// errWindowsInvalidName is ERROR_INVALID_NAME, returned on Windows for a
+// name with a character a file name cannot have (e.g. "?" or "*").
+const errWindowsInvalidName = syscall.Errno(123)
+
+// maxNameLen is the longest file name most file systems accept (NAME_MAX).
+const maxNameLen = 255
+
+// invalidName reports whether err from stat'ing a path ending in the component
+// c says c itself is not a valid file name. The OS can then neither create nor
+// follow c, so nothing is written through it, and the walk may keep it
+// literally like a component that does not exist. Extraction then fails to
+// create the entry with a warning, as it did before. A name too long for the
+// whole path, by contrast, is not the component's fault, and the walk cannot
+// tell whether it is a symlink.
+func invalidName(c string, err error) bool {
+	if len(c) > maxNameLen && errors.Is(err, syscall.ENAMETOOLONG) {
+		return true
+	}
+	return runtime.GOOS == "windows" && errors.Is(err, errWindowsInvalidName)
 }
 
 // followLink continues resolveSymlinks' walk through a symlink whose target is

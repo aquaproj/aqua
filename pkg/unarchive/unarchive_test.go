@@ -1262,3 +1262,24 @@ func TestUnarchiver_Unarchive_longResolvedPath(t *testing.T) {
 		t.Fatalf("a file must not be created outside dest: %v", err)
 	}
 }
+
+// TestUnarchiver_Unarchive_invalidName verifies that an entry whose name the OS
+// cannot create is skipped with a warning and does not fail the extraction:
+// the escape guard must not treat it as escaping.
+func TestUnarchiver_Unarchive_invalidName(t *testing.T) {
+	t.Parallel()
+	dest := t.TempDir()
+	if err := unarchiveTarGz(t, dest,
+		fileEntry(strings.Repeat("a", 300), "too long"),
+		fileEntry("bin/tool", "OK"),
+	); err != nil {
+		t.Fatalf("extraction must succeed: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dest, "bin", "tool"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "OK" {
+		t.Fatalf("unexpected content: %q", got)
+	}
+}
