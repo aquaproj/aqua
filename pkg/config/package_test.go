@@ -404,3 +404,30 @@ func TestCheckPathUnder(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckDirectChild(t *testing.T) {
+	t.Parallel()
+	data := []struct {
+		dir   string
+		p     string
+		isErr bool
+	}{
+		{dir: "root/bin", p: "root/bin/gh", isErr: false},
+		{dir: "./dist/", p: "dist/gh", isErr: false},
+		{dir: "dist", p: "./dist/gh", isErr: false},
+		{dir: "root/bin", p: "root/bin/..foo", isErr: false},
+		{dir: "root/bin", p: "root/bin", isErr: true},
+		{dir: "root/bin", p: "root/bin/a/gh", isErr: true},
+		{dir: "root/bin", p: "root/x", isErr: true},
+		{dir: "root/bin", p: "root/bin/../../.bashrc", isErr: true},
+	}
+	for _, d := range data {
+		t.Run(d.dir+" "+d.p, func(t *testing.T) {
+			t.Parallel()
+			err := config.CheckDirectChild(d.dir, d.p)
+			if d.isErr != (err != nil) {
+				t.Fatalf("isErr %v, got %v", d.isErr, err)
+			}
+		})
+	}
+}

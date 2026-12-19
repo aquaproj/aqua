@@ -351,6 +351,15 @@ func (c *Controller) findExecFileFromFile(logger *slog.Logger, exeName string, p
 			"package_name", pkg.Name,
 			"package_version", pkg.Version)
 	}
+	// The aliases come from aqua.yaml and the file names from a registry it names,
+	// neither of which may be trusted, and they are joined into the paths of links and
+	// of the files aqua cp writes.
+	if err := pkg.ValidateCommandAliases(); err != nil {
+		return nil, false, slogerr.With(err, "package_name", pkg.Name) //nolint:wrapcheck
+	}
+	if err := pkgInfo.ValidateFileNames(); err != nil {
+		return nil, false, slogerr.With(err, "package_name", pkg.Name) //nolint:wrapcheck
+	}
 	findResult := &FindResult{
 		Package: &config.Package{
 			Package:     pkg,

@@ -141,7 +141,14 @@ func (c *Controller) removeCommands(ctx context.Context, logger *slog.Logger, pa
 		for _, cmd := range cmds {
 			logger := logger.With("exe_name", cmd)
 			logger.Info("removing a link")
-			if err := os.Remove(filepath.Join(c.rootDir, "bin", cmd)); err != nil {
+			binDir := filepath.Join(c.rootDir, "bin")
+			linkPath := filepath.Join(binDir, cmd)
+			if err := config.CheckDirectChild(binDir, linkPath); err != nil {
+				slogerr.WithError(logger, err).Error("remove a link")
+				gErr = errors.New("remove links")
+				continue
+			}
+			if err := os.Remove(linkPath); err != nil {
 				if errors.Is(err, fs.ErrNotExist) {
 					continue
 				}
@@ -190,14 +197,12 @@ func (c *Controller) removePackage(logger *slog.Logger, rootDir string, pkg *reg
 	var gErr error
 	logger.Info("removing a package")
 	if c.mode.Link {
-		for _, file := range pkg.GetFiles() {
-			if err := os.Remove(filepath.Join(rootDir, "bin", file.Name)); err != nil {
-				if errors.Is(err, fs.ErrNotExist) {
-					continue
-				}
-				slogerr.WithError(logger, err).Error("remove a link", "link", file.Name)
-				gErr = errors.New("remove links")
-			}
+		failed, err := removeLinks(logger, rootDir, pkg)
+		if err != nil {
+			return err
+		}
+		if failed {
+			gErr = errors.New("remove links")
 		}
 	}
 	if !c.mode.Package {
@@ -218,6 +223,34 @@ func (c *Controller) removePackage(logger *slog.Logger, rootDir string, pkg *reg
 		}
 	}
 	return gErr
+}
+
+// removeLinks removes the links of the package's files from the bin directory. It
+// returns true if a link couldn't be removed.
+//
+// The file names come from a registry, which aqua.yaml may name without the policy
+// allowing it, and are joined into the paths of the links to remove. Nothing of a
+// package with an invalid name is removed: an error is returned before any link is.
+func removeLinks(logger *slog.Logger, rootDir string, pkg *registry.PackageInfo) (bool, error) {
+	if err := pkg.ValidateFileNames(); err != nil {
+		return false, fmt.Errorf("validate the file names of the package: %w", err)
+	}
+	failed := false
+	binDir := filepath.Join(rootDir, "bin")
+	for _, file := range pkg.GetFiles() {
+		linkPath := filepath.Join(binDir, file.Name)
+		if err := config.CheckDirectChild(binDir, linkPath); err != nil {
+			return failed, fmt.Errorf("check the path of a link: %w", err)
+		}
+		if err := os.Remove(linkPath); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			slogerr.WithError(logger, err).Error("remove a link", "link", file.Name)
+			failed = true
+		}
+	}
+	return failed, nil
 }
 
 func (c *Controller) removePath(logger *slog.Logger, rootDir string, path string) error {

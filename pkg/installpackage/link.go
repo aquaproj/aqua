@@ -84,14 +84,23 @@ func (is *Installer) createCmdLink(logger *slog.Logger, file *registry.File, cmd
 		}
 		return nil
 	}
-	if err := is.createLink(logger, filepath.Join(is.rootDir, "bin", cmd), filepath.Join("..", proxyName)); err != nil {
+	binDir := filepath.Join(is.rootDir, "bin")
+	linkPath := filepath.Join(binDir, cmd)
+	if err := config.CheckDirectChild(binDir, linkPath); err != nil {
+		return fmt.Errorf("check the path of a link: %w", err)
+	}
+	if err := is.createLink(logger, linkPath, filepath.Join("..", proxyName)); err != nil {
 		return fmt.Errorf("create a symbolic link: %w", err)
 	}
 	return nil
 }
 
 func (is *Installer) createHardLinkToProxy(logger *slog.Logger, cmd, aquaProxyPathOnWindows string) error {
-	hardLink := filepath.Join(is.rootDir, "bin", cmd+exeExt)
+	binDir := filepath.Join(is.rootDir, "bin")
+	hardLink := filepath.Join(binDir, cmd+exeExt)
+	if err := config.CheckDirectChild(binDir, hardLink); err != nil {
+		return fmt.Errorf("check the path of a link: %w", err)
+	}
 	if f, err := osfile.Exists(hardLink); err != nil {
 		return err //nolint:wrapcheck
 	} else if f {

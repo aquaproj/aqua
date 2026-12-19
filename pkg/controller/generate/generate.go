@@ -76,6 +76,14 @@ func (c *Controller) Generate(ctx context.Context, logger *slog.Logger, param *c
 		cmdName := pkg.PackageInfo.GetFiles()[0].Name
 		dest := param.Dest
 		if dest == "" && param.Insert {
+			// The file name comes from a registry, which aqua.yaml may name without
+			// the policy allowing it, and is joined into the path of the file written.
+			if err := registry.ValidateCommandName(cmdName); err != nil {
+				return fmt.Errorf("validate the command name of a package: %w", slogerr.With(err,
+					"package_name", pkg.Package.Name,
+					"file_name", cmdName,
+				))
+			}
 			dest = filepath.Join(filepath.Dir(cfgFilePath), cfg.ImportDir, cmdName+".yaml")
 		}
 		if err := c.outputter.Output(&output.Param{

@@ -441,6 +441,34 @@ func Test_installer_InstallPackage(t *testing.T) { //nolint:funlen
 			errMsg: "the package version must not contain '..'",
 		},
 		{
+			name: "invalid command alias",
+			rt: &runtime.Runtime{
+				GOOS:   osLinux,
+				GOARCH: archAmd64,
+			},
+			pkg: &config.Package{
+				PackageInfo: &registry.PackageInfo{
+					Type:      pkgTypeGitHubRelease,
+					RepoOwner: repoSuzukiShunsuke,
+					RepoName:  repoNameCiInfo,
+					Asset:     tmplCiInfoAsset,
+				},
+				Package: &aqua.Package{
+					Name:     repoSuzukiShunsukeCiInfo,
+					Registry: regTypeStandard,
+					Version:  versionV203,
+					CommandAliases: []*aqua.CommandAlias{
+						{Command: repoNameCiInfo, Alias: "../../../../.bashrc"},
+					},
+				},
+			},
+			param: &config.Param{
+				RootDir: pathRoot,
+			},
+			isErr:  true,
+			errMsg: "the command name must be a file name",
+		},
+		{
 			name: "cargo version starting with a hyphen",
 			rt: &runtime.Runtime{
 				GOOS:   osLinux,

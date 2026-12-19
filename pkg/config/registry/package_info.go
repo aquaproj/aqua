@@ -633,8 +633,8 @@ func (p *PackageInfo) GetChecksumReplacements() Replacements {
 // Validate checks if the PackageInfo has all required fields for its type.
 // It returns an error if any required fields are missing or invalid.
 func (p *PackageInfo) Validate() error { //nolint:cyclop
-	if p.GetName() == "" {
-		return errPkgNameIsRequired
+	if err := p.validateNames(); err != nil {
+		return err
 	}
 	if p.NoAsset || p.ErrorMessage != "" {
 		return nil

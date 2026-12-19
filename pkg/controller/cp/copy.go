@@ -13,6 +13,9 @@ func (c *Controller) copy(logger *slog.Logger, param *config.Param, exePath stri
 	if c.runtime.GOOS == "windows" && filepath.Ext(exeName) == "" {
 		p += ".exe"
 	}
+	if err := config.CheckDirectChild(param.Dest, p); err != nil {
+		return fmt.Errorf("check the path to copy a file to: %w", err)
+	}
 	logger.Info("coping a file",
 		"exe_name", exeName,
 		"dest", p)

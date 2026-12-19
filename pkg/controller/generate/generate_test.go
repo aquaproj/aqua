@@ -105,6 +105,46 @@ packages:
 			},
 		},
 		{
+			name: "insert with an invalid file name",
+			rt: &runtime.Runtime{
+				GOOS:   "linux",
+				GOARCH: "amd64",
+			},
+			param: &config.Param{
+				CWD:            "/home/foo/workspace",
+				ConfigFilePath: "aqua.yaml",
+				RootDir:        "/home/foo/.local/share/aquaproj-aqua",
+				MaxParallelism: 5,
+				Insert:         true,
+			},
+			files: map[string]string{
+				"/home/foo/workspace/aqua.yaml": `registries:
+- type: local
+  name: standard
+  path: registry.yaml
+import_dir: imports
+packages:
+`,
+				"/home/foo/workspace/registry.yaml": `packages:
+- type: github_content
+  repo_owner: aquaproj
+  repo_name: aqua-installer
+  path: aqua-installer
+  files:
+  - name: ../../x
+`,
+			},
+			args: []string{
+				"aquaproj/aqua-installer",
+			},
+			releases: []*github.RepositoryRelease{
+				{
+					TagName: "v1.0.0",
+				},
+			},
+			isErr: true,
+		},
+		{
 			name: "file",
 			rt: &runtime.Runtime{
 				GOOS:   "linux",

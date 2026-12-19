@@ -18,6 +18,9 @@ var (
 	errPkgNotFound = errors.New("package isn't found in the registry")
 	// errPathOutsidePackageDir is returned when a path of a package isn't under the package's directory
 	errPathOutsidePackageDir = errors.New("the path is outside the package's directory")
+	// errPathOutsideDir is returned when a path of a link or a copied file isn't directly
+	// in its directory
+	errPathOutsideDir = errors.New("the path isn't directly in the directory")
 )
 
 // ListPackagesNotOverride extracts packages from configuration without applying version overrides.
@@ -63,6 +66,11 @@ func ListPackagesNotOverride(logger *slog.Logger, cfg *aqua.Config, registries m
 		pkgInfo, err = pkgInfo.SetVersion(logger, pkg.Version)
 		if err != nil {
 			slogerr.WithError(logger, err).Error("evaluate version constraints")
+			failed = true
+			continue
+		}
+		if err := validateCommandNames(pkg, pkgInfo); err != nil {
+			slogerr.WithError(logger, err).Error("ignore a package because a command name is invalid")
 			failed = true
 			continue
 		}
@@ -112,6 +120,11 @@ func ListPackages(logger *slog.Logger, cfg *aqua.Config, rt *runtime.Runtime, re
 		if p == nil {
 			continue
 		}
+		if err := validateCommandNames(pkg, p.PackageInfo); err != nil {
+			slogerr.WithError(logger, err).Error("ignore a package because a command name is invalid")
+			failed = true
+			continue
+		}
 		pkgs = append(pkgs, p)
 	}
 	return pkgs, failed
@@ -152,6 +165,18 @@ func listPackage(logger *slog.Logger, cfg *aqua.Config, rt *runtime.Runtime, reg
 		return nil, fmt.Errorf("apply the package variable: %w", err)
 	}
 	return p, nil
+}
+
+// validateCommandNames checks the command names of a package: the aliases and the
+// commands of its command aliases in aqua.yaml, and the file names of its definition
+// after the overrides are applied. They are checked here because the links in
+// $AQUA_ROOT_DIR/bin are created from the packages listed here, before the policy is
+// checked.
+func validateCommandNames(pkg *aqua.Package, pkgInfo *registry.PackageInfo) error {
+	if err := pkg.ValidateCommandAliases(); err != nil {
+		return err //nolint:wrapcheck
+	}
+	return pkgInfo.ValidateFileNames() //nolint:wrapcheck
 }
 
 // getPkgInfoFromRegistries retrieves package information from the appropriate registry.
