@@ -264,6 +264,9 @@ func (c *Controller) updatePackage(ctx context.Context, logger *slog.Logger, lf 
 		logger.Warn("skip a package whose version isn't written in aqua.yaml")
 		return false, nil
 	}
+	if err := aqua.ValidateVersion(pkg.Version); err != nil {
+		return false, err //nolint:wrapcheck
+	}
 	if _, ok := stale[pkg.Registry]; !ok && !args.Force && lf.Has(pkg.Name, pkg.Version) {
 		// An entry the registry had no build for when it was written is resolved
 		// again, so that the build added since gets into the lock file. That is

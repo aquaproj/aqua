@@ -270,3 +270,18 @@ func TestSplitByLockFile_pending(t *testing.T) {
 		t.Error("the pending package must have its command, to get its link")
 	}
 }
+
+// A version that isn't valid fails the lock file install before the lock file is
+// matched or a registry is read.
+func TestSplitByLockFile_invalidVersion(t *testing.T) {
+	t.Parallel()
+	cfg := lockTestConfig(lockTestPackage("cli/cli", "v2.1.0?x="))
+	lf := &lockfile.LockFile{
+		Packages: []*lockfile.Entry{
+			{Name: "cli/cli", Version: "v2.1.0?x=", OS: "linux", Arch: "amd64", Checksum: "aaa", ChecksumAlgorithm: "sha256", Commands: []string{"gh"}},
+		},
+	}
+	if _, _, err := installpackage.SplitByLockFile(slog.New(slog.DiscardHandler), lf, cfg, &runtime.Runtime{GOOS: "linux", GOARCH: "amd64"}); err == nil {
+		t.Fatal("an error must be returned")
+	}
+}

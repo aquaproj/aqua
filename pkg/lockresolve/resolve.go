@@ -408,6 +408,14 @@ func Resolve(ctx context.Context, logger *slog.Logger, g2 Resolver, rgsts *Regis
 type fetchFunc func(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string) (*g2.Resolved, error)
 
 func resolveWith(ctx context.Context, logger *slog.Logger, fetch fetchFunc, rgsts *Registries, pkg *aqua.Package) (*Definitions, error) {
+	// The version comes from aqua.yaml, which may not be trusted. It is joined into
+	// the path of the cached registry.json of aqua-registry-g2, and into the URLs
+	// the assets are resolved and downloaded from.
+	if err := aqua.ValidateVersion(pkg.Version); err != nil {
+		return nil, slogerr.With(err, //nolint:wrapcheck
+			"package_name", pkg.Name,
+			"package_version", pkg.Version)
+	}
 	if IsStandard(rgsts.Config().Registries[pkg.Registry]) {
 		if fetch == nil {
 			return nil, errNoG2

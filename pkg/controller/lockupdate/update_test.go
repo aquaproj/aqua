@@ -322,6 +322,23 @@ func TestController_Update_skipNoVersion(t *testing.T) {
 	}
 }
 
+// A version that isn't valid fails the run, unlike one that isn't written, and its
+// package isn't resolved. The other packages still are.
+func TestController_Update_invalidVersion(t *testing.T) {
+	t.Parallel()
+	resolver := &fakeResolver{}
+	cfg := &aqua.Config{Packages: []*aqua.Package{
+		pkg("cli/cli", "../../x"),
+		pkg("suzuki-shunsuke/tfcmt", "v4.0.0"),
+	}}
+	if _, err := run(t, cfg, resolver, &lockupdate.Args{}); err == nil {
+		t.Fatal("an error must be returned")
+	}
+	if diff := cmp.Diff([]string{"suzuki-shunsuke/tfcmt@v4.0.0"}, resolver.resolved); diff != "" {
+		t.Errorf("the resolved packages are wrong (-want +got):\n%s", diff)
+	}
+}
+
 // A package from a registry other than the standard one has no branch in
 // aqua-registry-g2, so it is resolved from its own registry rather than asked for
 // there.
