@@ -2,6 +2,7 @@ package unarchive_test
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -861,4 +863,491 @@ func setTarChecksum(hdr []byte) {
 		sum += int(c)
 	}
 	copy(hdr[148:], fmt.Sprintf("%06o\x00 ", sum))
+}
+
+func dirEntry(name string) tarEntry {
+	return tarEntry{hdr: &tar.Header{Name: name, Typeflag: tar.TypeDir, Mode: 0o755}}
+}
+
+func symlinkEntry(name, target string) tarEntry {
+	return tarEntry{hdr: &tar.Header{Name: name, Typeflag: tar.TypeSymlink, Linkname: target, Mode: 0o777}}
+}
+
+func fileEntry(name, content string) tarEntry {
+	return tarEntry{hdr: &tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o755}, payload: []byte(content)}
+}
+
+// unarchiveTarGz extracts a tar.gz archive built from entries into dest.
+func unarchiveTarGz(t *testing.T, dest string, entries ...tarEntry) error {
+	t.Helper()
+	src := &unarchive.File{
+		Filename: "test.tar.gz",
+		Body:     download.NewDownloadedFile(io.NopCloser(bytes.NewReader(buildTarGz(t, entries...))), nil),
+	}
+	return unarchive.New(nil).Unarchive(t.Context(), slog.New(slog.DiscardHandler), src, dest) //nolint:wrapcheck
+}
+
+// requireSymlinks fails the test unless every path is a symlink. aqua only
+// warns when it cannot create a symlink (e.g. on Windows without the privilege
+// to create one), which would make a test pass without testing anything.
+func requireSymlinks(t *testing.T, paths ...string) {
+	t.Helper()
+	for _, p := range paths {
+		fi, err := os.Lstat(p)
+		if err != nil {
+			t.Fatalf("a symlink must be created at %s: %v", p, err)
+		}
+		if fi.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("%s must be a symlink", p)
+		}
+	}
+}
+
+// TestUnarchiver_Unarchive_symlinkResolution verifies that the escape guard
+// resolves symlinks the way the OS does: a dangling symlink's relative target is
+// resolved from the directory the symlink really lives in, and a ".." after a
+// symlink in a link target steps up from where the symlink leads. Windows cleans
+// a path as text before following symlinks, so on Windows a path is rejected if
+// it escapes under either reading.
+// See https://github.com/aquaproj/aqua/security/advisories/GHSA-3pmf-2pq6-v4mp
+func TestUnarchiver_Unarchive_symlinkResolution(t *testing.T) { //nolint:funlen
+	t.Parallel()
+	windows := runtime.GOOS == "windows"
+	tests := []symlinkResolutionTest{
+		{
+			// The archive of the advisory: "d" resolves to dest, so "l" is
+			// created in dest and its target is resolved from there.
+			name: "dangling symlink under a symlinked parent",
+			entries: []tarEntry{
+				dirEntry("a/"), dirEntry("a/b/"), dirEntry("a/b/c/"),
+				symlinkEntry("a/b/c/d", "../../.."),
+				symlinkEntry("a/b/c/d/l", "../../../bin/ls"),
+				fileEntry("a/b/c/d/l", "PWNED"),
+			},
+			links:   []string{"a/b/c/d", "l"},
+			escape:  true,
+			outside: []string{"bin/ls"},
+		},
+		{
+			name: "dangling symlink under a symlinked parent reaching the aqua root",
+			entries: []tarEntry{
+				dirEntry("a/"), dirEntry("a/b/"), dirEntry("a/b/c/"),
+				symlinkEntry("a/b/c/d", "../../.."),
+				symlinkEntry("a/b/c/d/l", "../../bin/ls"),
+				fileEntry("a/b/c/d/l", "PWNED"),
+			},
+			links:   []string{"a/b/c/d", "l"},
+			escape:  true,
+			outside: []string{"root/bin/ls"},
+		},
+		{
+			name: "directory under a dangling symlink under a symlinked parent",
+			entries: []tarEntry{
+				dirEntry("a/"), dirEntry("a/b/"), dirEntry("a/b/c/"),
+				symlinkEntry("a/b/c/d", "../../.."),
+				symlinkEntry("a/b/c/d/l", "../../../evil"),
+				dirEntry("a/b/c/d/l/"),
+				fileEntry("a/b/c/d/l/x", "PWNED"),
+			},
+			links:   []string{"a/b/c/d", "l"},
+			escape:  true,
+			outside: []string{"evil"},
+		},
+		{
+			// "s/.." steps up from where s leads, not back to dest.
+			name: "dotdot after a symlink in a link target",
+			entries: []tarEntry{
+				symlinkEntry("s", "../.."),
+				symlinkEntry("l", "s/../bin/ls"),
+				fileEntry("l", "PWNED"),
+			},
+			links:   []string{"s", "l"},
+			escape:  true,
+			outside: []string{"bin/ls"},
+		},
+		{
+			name: "symlink cycle",
+			entries: []tarEntry{
+				symlinkEntry("c1", "c2/x"),
+				symlinkEntry("c2", "c1/y"),
+				fileEntry("c1", "PWNED"),
+			},
+			links:  []string{"c1", "c2"},
+			escape: true,
+		},
+		{
+			name: "dangling symlink under a symlinked parent staying inside",
+			entries: []tarEntry{
+				dirEntry("a/"), dirEntry("a/b/"), dirEntry("a/b/c/"), dirEntry("sub/"),
+				symlinkEntry("a/b/c/d", "../../.."),
+				symlinkEntry("a/b/c/d/l", "sub/y"),
+				fileEntry("a/b/c/d/l", "OK"),
+			},
+			links:  []string{"a/b/c/d", "l"},
+			inside: map[string]string{"sub/y": "OK"},
+		},
+		{
+			// Lexically e/../../../y is outside, but e/l lives in a/b/c.
+			name: "dangling symlink looking outside lexically",
+			entries: []tarEntry{
+				dirEntry("a/"), dirEntry("a/b/"), dirEntry("a/b/c/"),
+				symlinkEntry("e", "a/b/c"),
+				symlinkEntry("e/l", "../../../y"),
+				fileEntry("e/l", "OK"),
+			},
+			links:  []string{"e", "a/b/c/l"},
+			escape: windows,
+			inside: map[string]string{"y": "OK"},
+		},
+		{
+			// s/../../y steps up from a/b/c on Unix; Windows cleans it as text.
+			name: "dotdot after a symlink staying inside on Unix",
+			entries: []tarEntry{
+				dirEntry("a/"), dirEntry("a/b/"), dirEntry("a/b/c/"),
+				symlinkEntry("s", "a/b/c"),
+				symlinkEntry("l", "s/../../y"),
+				fileEntry("l", "OK"),
+			},
+			links:  []string{"s", "l"},
+			escape: windows,
+			inside: map[string]string{"a/y": "OK"},
+		},
+		{
+			// On Unix this writes dest/p/X. Windows resolves l from dest and
+			// cleans s/../../X as text, which leads out of dest.
+			name: "dangling symlink under a symlinked parent with dotdot after a symlink",
+			entries: []tarEntry{
+				dirEntry("a/"), dirEntry("a/b/"), dirEntry("a/b/c/"),
+				dirEntry("p/"), dirEntry("p/q/"), dirEntry("p/q/r/"),
+				symlinkEntry("a/b/c/d", "../../.."),
+				symlinkEntry("s", "p/q/r"),
+				symlinkEntry("a/b/c/d/l", "s/../../X"),
+				fileEntry("a/b/c/d/l", "OK"),
+			},
+			links:   []string{"a/b/c/d", "s", "l"},
+			escape:  windows,
+			outside: []string{"root/temp/X"},
+			inside:  map[string]string{"p/X": "OK"},
+		},
+		{
+			// On Unix this writes the existing dest/y. Windows writes a new file
+			// outside dest.
+			name: "dotdot after a symlink to an existing file",
+			entries: []tarEntry{
+				dirEntry("a/"), dirEntry("a/b/"),
+				fileEntry("y", ""),
+				symlinkEntry("s", "a/b"),
+				symlinkEntry("l", "s/../../y"),
+				fileEntry("l", "OK"),
+			},
+			links:   []string{"s", "l"},
+			escape:  windows,
+			outside: []string{"root/temp/y"},
+			inside:  map[string]string{"y": "OK"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tt.run(t)
+		})
+	}
+}
+
+type symlinkResolutionTest struct {
+	name    string
+	entries []tarEntry
+	// links are the symlinks the archive creates, relative to dest.
+	links []string
+	// escape reports whether the extraction must fail.
+	escape bool
+	// outside are the paths, relative to the base directory, that must not be
+	// created.
+	outside []string
+	// inside maps paths relative to dest to their content when the extraction
+	// succeeds.
+	inside map[string]string
+}
+
+// run extracts the archive into <base>/root/temp/rand, mirroring where aqua
+// extracts a package (<root dir>/temp/<random>).
+func (tt *symlinkResolutionTest) run(t *testing.T) {
+	t.Helper()
+	base := t.TempDir()
+	dest := filepath.Join(base, "root", "temp", "rand")
+	// Create the parents of the outside paths, so that an escaping write would
+	// succeed if the guard let it through.
+	for _, dir := range []string{dest, filepath.Join(base, "bin"), filepath.Join(base, "root", "bin")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := unarchiveTarGz(t, dest, tt.entries...)
+	links := make([]string, len(tt.links))
+	for i, l := range tt.links {
+		links[i] = filepath.Join(dest, l)
+	}
+	requireSymlinks(t, links...)
+	tt.checkOutside(t, base)
+	if tt.escape {
+		if err == nil {
+			t.Fatal("an error must be returned for an entry escaping the extraction directory")
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("extraction must succeed: %v", err)
+	}
+	for p, want := range tt.inside {
+		got, err := os.ReadFile(filepath.Join(dest, p))
+		if err != nil {
+			t.Fatalf("%s must be written in dest: %v", p, err)
+		}
+		if string(got) != want {
+			t.Fatalf("unexpected content of %s: %q", p, got)
+		}
+	}
+}
+
+func (tt *symlinkResolutionTest) checkOutside(t *testing.T, base string) {
+	t.Helper()
+	for _, p := range tt.outside {
+		if _, err := os.Lstat(filepath.Join(base, p)); !os.IsNotExist(err) {
+			t.Errorf("%s must not be created outside dest: %v", p, err)
+		}
+	}
+}
+
+// The TestUnarchiver_Unarchive_relativeDest* tests verify that the escape guard
+// resolves a relative extraction directory the way the OS does, including a
+// ".." above the working directory. They change the working directory, so they
+// cannot run in parallel.
+// See https://github.com/aquaproj/aqua/security/advisories/GHSA-3pmf-2pq6-v4mp
+
+func TestUnarchiver_Unarchive_relativeDestEscaping(t *testing.T) {
+	base := t.TempDir()
+	for _, dir := range []string{filepath.Join(base, "w"), filepath.Join(base, "rand")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(filepath.Join(base, "w"))
+	err := unarchiveTarGz(t, "rand",
+		symlinkEntry("l", "../../rand/y"),
+		fileEntry("l", "PWNED"),
+	)
+	requireSymlinks(t, filepath.Join(base, "w", "rand", "l"))
+	if err == nil {
+		t.Fatal("an error must be returned for an entry escaping the extraction directory")
+	}
+	if _, err := os.Lstat(filepath.Join(base, "rand", "y")); !os.IsNotExist(err) {
+		t.Fatalf("a file must not be created outside dest: %v", err)
+	}
+}
+
+func TestUnarchiver_Unarchive_relativeDestInside(t *testing.T) {
+	base := t.TempDir()
+	t.Chdir(base)
+	if err := unarchiveTarGz(t, "d",
+		dirEntry("sub/"),
+		symlinkEntry("s", "sub"),
+		symlinkEntry("l", "s/../new"),
+		fileEntry("l", "OK"),
+	); err != nil {
+		t.Fatalf("extraction must succeed: %v", err)
+	}
+	requireSymlinks(t, filepath.Join(base, "d", "s"), filepath.Join(base, "d", "l"))
+	got, err := os.ReadFile(filepath.Join(base, "d", "new"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "OK" {
+		t.Fatalf("unexpected content: %q", got)
+	}
+}
+
+func TestUnarchiver_Unarchive_relativeDestSymlinkedWorkingDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// Windows resolves ".." from the working directory as a string.
+		t.Skip("Unix only")
+	}
+	base := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(base, "x", "w"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(base, "x", "w"), filepath.Join(base, "lnk")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(filepath.Join(base, "lnk"))
+	// os.Getwd returns $PWD when it names the working directory, so a
+	// shell that entered through the symlink leaves it there.
+	t.Setenv("PWD", filepath.Join(base, "lnk"))
+	err := unarchiveTarGz(t, "../d",
+		symlinkEntry("l", "../../escape"),
+		fileEntry("l", "PWNED"),
+	)
+	requireSymlinks(t, filepath.Join(base, "x", "d", "l"))
+	if err == nil {
+		t.Fatal("an error must be returned for an entry escaping the extraction directory")
+	}
+	if _, err := os.Lstat(filepath.Join(base, "escape")); !os.IsNotExist(err) {
+		t.Fatalf("a file must not be created outside dest: %v", err)
+	}
+}
+
+// TestUnarchiver_Unarchive_windowsRootedTarget verifies that a link target
+// rooted without a volume (`\x`) or relative to a drive (`C:x`) is rejected on
+// Windows, where it does not resolve from the symlink's directory.
+// See https://github.com/aquaproj/aqua/security/advisories/GHSA-3pmf-2pq6-v4mp
+func TestUnarchiver_Unarchive_windowsRootedTarget(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows only")
+	}
+	outsideDir := t.TempDir()
+	rooted := strings.TrimPrefix(filepath.Join(outsideDir, "x"), filepath.VolumeName(outsideDir))
+	for _, target := range []string{rooted, filepath.VolumeName(outsideDir) + "x"} {
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			dest := t.TempDir()
+			err := unarchiveTarGz(t, dest,
+				symlinkEntry("l", target),
+				fileEntry("l", "PWNED"),
+			)
+			requireSymlinks(t, filepath.Join(dest, "l"))
+			if err == nil {
+				t.Fatal("an error must be returned for an entry escaping the extraction directory")
+			}
+			if _, err := os.Lstat(filepath.Join(outsideDir, "x")); !os.IsNotExist(err) {
+				t.Fatalf("a file must not be created outside dest: %v", err)
+			}
+		})
+	}
+}
+
+// TestUnarchiver_Unarchive_longResolvedPath verifies that a symlink is not
+// skipped when the path resolved so far outgrows PATH_MAX. The kernel walks one
+// directory at a time and can still follow it, so the guard must not treat a
+// component it cannot stat as one that does not exist.
+// See https://github.com/aquaproj/aqua/security/advisories/GHSA-3pmf-2pq6-v4mp
+func TestUnarchiver_Unarchive_longResolvedPath(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	dest := filepath.Join(base, "root", "temp", "rand")
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Each level adds a 250-character directory to the resolved path while the
+	// entry name grows by two characters, so 18 levels exceed PATH_MAX on
+	// Linux (4096) and macOS (1024).
+	const levels = 18
+	long := strings.Repeat("a", 250)
+	entries := make([]tarEntry, 0, 2*levels+4)
+	entries = append(entries, dirEntry(long+"/"), symlinkEntry("s", long))
+	name := "s"
+	for range levels {
+		entries = append(entries,
+			dirEntry(name+"/"+long+"/"),
+			symlinkEntry(name+"/x", long),
+		)
+		name += "/x"
+	}
+	entries = append(entries,
+		symlinkEntry(name+"/evil", strings.Repeat("../", levels+2)+"outside"),
+		fileEntry(name+"/evil", "PWNED"),
+	)
+	if err := unarchiveTarGz(t, dest, entries...); err == nil {
+		t.Fatal("an error must be returned for an entry escaping the extraction directory")
+	}
+	if _, err := os.Lstat(filepath.Join(base, "root", "temp", "outside")); !os.IsNotExist(err) {
+		t.Fatalf("a file must not be created outside dest: %v", err)
+	}
+}
+
+// TestUnarchiver_Unarchive_invalidName verifies that an entry whose name the OS
+// cannot create is skipped with a warning and does not fail the extraction:
+// the escape guard must not treat it as escaping.
+func TestUnarchiver_Unarchive_invalidName(t *testing.T) {
+	t.Parallel()
+	dest := t.TempDir()
+	if err := unarchiveTarGz(t, dest,
+		fileEntry(strings.Repeat("a", 300), "too long"),
+		fileEntry("bin/tool", "OK"),
+	); err != nil {
+		t.Fatalf("extraction must succeed: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dest, "bin", "tool"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "OK" {
+		t.Fatalf("unexpected content: %q", got)
+	}
+}
+
+// TestUnarchiver_Unarchive_longNameAfterSymlinks verifies that a long name is
+// not skipped as invalid when the path resolved through symlinks, not the name,
+// is what the OS finds too long. APFS accepts the 300-byte name below, and the
+// kernel follows the short entry path one symlink at a time, so the escaping
+// symlink must still be followed by the guard.
+// See https://github.com/aquaproj/aqua/security/advisories/GHSA-3pmf-2pq6-v4mp
+func TestUnarchiver_Unarchive_longNameAfterSymlinks(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	dest := filepath.Join(base, "root", "temp", "rand")
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a := strings.Repeat("a", 250)
+	b := strings.Repeat("b", 250)
+	c := strings.Repeat("c", 250)
+	evil := strings.Repeat("\u3042", 100) // 300 bytes in UTF-8
+	outside := filepath.Join(base, "outside")
+	err := unarchiveTarGz(t, dest,
+		dirEntry(a+"/"), dirEntry(a+"/"+b+"/"), dirEntry(a+"/"+b+"/"+c+"/"),
+		symlinkEntry("p", a),
+		symlinkEntry(a+"/q", b),
+		symlinkEntry(a+"/"+b+"/r", c),
+		symlinkEntry("p/q/r/"+evil, outside),
+		fileEntry("p/q/r/"+evil, "PWNED"),
+	)
+	if _, statErr := os.Lstat(outside); !os.IsNotExist(statErr) {
+		t.Fatalf("a file must not be created outside dest: %v (extraction error: %v)", statErr, err)
+	}
+}
+
+// TestUnarchiver_Unarchive_nulName verifies that a zip entry whose name contains
+// NUL, which no OS accepts, is skipped with a warning and does not fail the
+// extraction.
+func TestUnarchiver_Unarchive_nulName(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, e := range []struct{ name, content string }{{"a\x00b", "NUL"}, {"bin/tool", "OK"}} {
+		w, err := zw.Create(e.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(e.content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dest := t.TempDir()
+	src := &unarchive.File{
+		Filename: "test.zip",
+		Body:     download.NewDownloadedFile(io.NopCloser(bytes.NewReader(buf.Bytes())), nil),
+	}
+	if err := unarchive.New(nil).Unarchive(t.Context(), slog.New(slog.DiscardHandler), src, dest); err != nil {
+		t.Fatalf("extraction must succeed: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dest, "bin", "tool"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "OK" {
+		t.Fatalf("unexpected content: %q", got)
+	}
 }
