@@ -2,6 +2,7 @@ package unarchive_test
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -1312,5 +1313,41 @@ func TestUnarchiver_Unarchive_longNameAfterSymlinks(t *testing.T) {
 	)
 	if _, statErr := os.Lstat(outside); !os.IsNotExist(statErr) {
 		t.Fatalf("a file must not be created outside dest: %v (extraction error: %v)", statErr, err)
+	}
+}
+
+// TestUnarchiver_Unarchive_nulName verifies that a zip entry whose name contains
+// NUL, which no OS accepts, is skipped with a warning and does not fail the
+// extraction.
+func TestUnarchiver_Unarchive_nulName(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, e := range []struct{ name, content string }{{"a\x00b", "NUL"}, {"bin/tool", "OK"}} {
+		w, err := zw.Create(e.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(e.content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dest := t.TempDir()
+	src := &unarchive.File{
+		Filename: "test.zip",
+		Body:     download.NewDownloadedFile(io.NopCloser(bytes.NewReader(buf.Bytes())), nil),
+	}
+	if err := unarchive.New(nil).Unarchive(t.Context(), slog.New(slog.DiscardHandler), src, dest); err != nil {
+		t.Fatalf("extraction must succeed: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dest, "bin", "tool"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "OK" {
+		t.Fatalf("unexpected content: %q", got)
 	}
 }

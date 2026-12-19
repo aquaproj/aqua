@@ -341,7 +341,7 @@ func readSymlink(p string) (string, bool, error) {
 const errWindowsInvalidName = syscall.Errno(123)
 
 // invalidName reports whether err from stat'ing p says p's name is not a valid
-// file name. The OS can then neither create nor follow it, so nothing is
+// file name (e.g. it contains NUL). The OS can then neither create nor follow it, so nothing is
 // written through it, and the walk may keep it literally like a component that
 // does not exist. Extraction then fails to create the entry with a warning, as
 // it did before.
@@ -353,6 +353,10 @@ const errWindowsInvalidName = syscall.Errno(123)
 // time, so the kernel may still follow p. A name's length in bytes does not
 // tell either: APFS accepts names up to 255 characters, not bytes.
 func invalidName(p string, err error) bool {
+	if strings.ContainsRune(p, 0) {
+		// No OS accepts NUL in a path: Go refuses to pass it to a system call.
+		return true
+	}
 	if errors.Is(err, syscall.ENAMETOOLONG) {
 		return len(p) < pathMax()
 	}
