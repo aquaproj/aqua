@@ -1,6 +1,7 @@
 package aqua_test
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -184,8 +185,8 @@ func TestRegistry_CommitFilePath_outside(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if p != d.exp {
-				t.Fatalf("wanted %s, got %s", d.exp, p)
+			if exp := filepath.FromSlash(d.exp); p != exp {
+				t.Fatalf("wanted %s, got %s", exp, p)
 			}
 		})
 	}

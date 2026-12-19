@@ -108,8 +108,8 @@ func TestPackage_RenameFile(t *testing.T) { //nolint:funlen
 			if err != nil {
 				t.Fatal(err)
 			}
-			if s != d.exp {
-				t.Fatalf("got %s, want %s", s, d.exp)
+			if exp := filepath.FromSlash(d.exp); s != exp {
+				t.Fatalf("got %s, want %s", s, exp)
 			}
 		})
 	}
