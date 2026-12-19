@@ -410,7 +410,66 @@ func Test_installer_InstallPackage(t *testing.T) { //nolint:funlen
 		executor installpackage.Executor
 		isTest   bool
 		isErr    bool
+		errMsg   string
 	}{
+		{
+			name: "invalid version",
+			rt: &runtime.Runtime{
+				GOOS:   osLinux,
+				GOARCH: archAmd64,
+			},
+			pkg: &config.Package{
+				PackageInfo: &registry.PackageInfo{
+					Type:      pkgTypeGitHubRelease,
+					RepoOwner: repoSuzukiShunsuke,
+					RepoName:  repoNameCiInfo,
+					Asset:     tmplCiInfoAsset,
+				},
+				Package: &aqua.Package{
+					Name:     repoSuzukiShunsukeCiInfo,
+					Registry: regTypeStandard,
+					Version:  "../../../../../attacker/evil/releases/download/v1/pwn.tar.gz?x=",
+				},
+			},
+			param: &config.Param{
+				RootDir: pathRoot,
+			},
+			isErr:  true,
+			errMsg: "the package version must not contain '..'",
+		},
+		{
+			name: "cargo version starting with a hyphen",
+			rt: &runtime.Runtime{
+				GOOS:   osLinux,
+				GOARCH: archAmd64,
+			},
+			pkg: &config.Package{
+				PackageInfo: &registry.PackageInfo{
+					Name:  "crates.io/foo",
+					Type:  "cargo",
+					Crate: "foo",
+					Files: []*registry.File{{Name: "foo"}},
+				},
+				Package: &aqua.Package{
+					Name:     "crates.io/foo",
+					Registry: regTypeStandard,
+					Version:  "v-foo",
+				},
+				Registry: &aqua.Registry{
+					Name:      regTypeStandard,
+					Type:      pkgTypeGitHubContent,
+					RepoOwner: regOwnerAquaproj,
+					RepoName:  regNameAquaRegistry,
+					Ref:       versionV215,
+					Path:      regFileRegistryYaml,
+				},
+			},
+			param: &config.Param{
+				RootDir: pathRoot,
+			},
+			isErr:  true,
+			errMsg: "the version passed to cargo must not start with '-'",
+		},
 		{
 			name: errFileAlreadyExists,
 			rt: &runtime.Runtime{
@@ -461,6 +520,9 @@ func Test_installer_InstallPackage(t *testing.T) { //nolint:funlen
 				Pkg: d.pkg,
 			}); err != nil {
 				if d.isErr {
+					if d.errMsg != "" && !strings.Contains(err.Error(), d.errMsg) {
+						t.Fatalf("the error %q doesn't contain %q", err, d.errMsg)
+					}
 					return
 				}
 				t.Fatal(err)

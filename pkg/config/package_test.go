@@ -272,3 +272,135 @@ func TestPackageInfo_PkgPath(t *testing.T) { //nolint:funlen
 		})
 	}
 }
+
+func TestPackage_PkgPath_outside(t *testing.T) { //nolint:funlen
+	t.Parallel()
+	ghRelease := func(version, asset string) *config.Package {
+		return &config.Package{
+			PackageInfo: &registry.PackageInfo{
+				Type:      "github_release",
+				RepoOwner: "cli",
+				RepoName:  "cli",
+				Asset:     asset,
+			},
+			Package: &aqua.Package{Version: version},
+		}
+	}
+	data := []struct {
+		title string
+		pkg   *config.Package
+		isErr bool
+	}{
+		{
+			title: "github_release version with ..",
+			pkg:   ghRelease("../../../../../attacker/evil/releases/download/v1/pwn.tar.gz?x=", "gh.tar.gz"),
+			isErr: true,
+		},
+		{
+			title: "github_release version . is under the package directory",
+			pkg:   ghRelease(".", "gh.tar.gz"),
+		},
+		{
+			title: "github_release asset starting with ..",
+			pkg:   ghRelease("v1.0.0", "..gh.tar.gz"),
+		},
+		{
+			title: "github_release version with a slash",
+			pkg:   ghRelease("cli/v1.0.0", "gh.tar.gz"),
+		},
+		{
+			title: "github_archive version .",
+			pkg: &config.Package{
+				PackageInfo: &registry.PackageInfo{Type: "github_archive", RepoOwner: "tfutils", RepoName: "tfenv"},
+				Package:     &aqua.Package{Version: "."},
+			},
+			isErr: true,
+		},
+		{
+			title: "cargo version v",
+			pkg: &config.Package{
+				PackageInfo: &registry.PackageInfo{Type: "cargo", Crate: "foo"},
+				Package:     &aqua.Package{Version: "v"},
+			},
+			isErr: true,
+		},
+		{
+			title: "cargo version v.",
+			pkg: &config.Package{
+				PackageInfo: &registry.PackageInfo{Type: "cargo", Crate: "foo"},
+				Package:     &aqua.Package{Version: "v."},
+			},
+			isErr: true,
+		},
+		{
+			title: "http path with encoded dot segments",
+			pkg: &config.Package{
+				PackageInfo: &registry.PackageInfo{
+					Type: "http",
+					URL:  "https://example.com/foo/{{.Version}}/foo.tar.gz",
+				},
+				Package: &aqua.Package{Version: "%2e%2e/%2e%2e/%2e%2e/%2e%2e"},
+			},
+			isErr: true,
+		},
+	}
+	rt := runtime.New(t.Context())
+	for _, d := range data {
+		t.Run(d.title, func(t *testing.T) {
+			t.Parallel()
+			_, err := d.pkg.PkgPath(rt)
+			if d.isErr {
+				if err == nil {
+					t.Fatal("error must be returned")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestPackage_ExePath_goBuildOutside(t *testing.T) {
+	t.Parallel()
+	pkg := &config.Package{
+		PackageInfo: &registry.PackageInfo{Type: "go_build", RepoOwner: "foo", RepoName: "bar"},
+		Package:     &aqua.Package{Version: "../../../../x"},
+	}
+	if _, err := pkg.ExePath("/tmp/aqua", &registry.File{Name: "bar"}, runtime.New(t.Context())); err == nil {
+		t.Fatal("error must be returned")
+	}
+	pkg.Package.Version = "v1.0.0"
+	p, err := pkg.ExePath("/tmp/aqua", &registry.File{Name: "bar"}, runtime.New(t.Context()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exp := "/tmp/aqua/pkgs/go_build/github.com/foo/bar/v1.0.0/bin/bar"; p != exp {
+		t.Fatalf("wanted %s, got %s", exp, p)
+	}
+}
+
+func TestCheckPathUnder(t *testing.T) {
+	t.Parallel()
+	data := []struct {
+		p     string
+		isErr bool
+	}{
+		{p: "pkgs/a/b/v1", isErr: false},
+		{p: "pkgs/a/b/..v1", isErr: false},
+		{p: "pkgs/a/b", isErr: true},
+		{p: "pkgs/a", isErr: true},
+		{p: "pkgs/a/c", isErr: true},
+		{p: "x", isErr: true},
+	}
+	for _, d := range data {
+		t.Run(d.p, func(t *testing.T) {
+			t.Parallel()
+			err := config.CheckPathUnder("pkgs/a/b", d.p)
+			if d.isErr != (err != nil) {
+				t.Fatalf("isErr %v, got %v", d.isErr, err)
+			}
+		})
+	}
+}

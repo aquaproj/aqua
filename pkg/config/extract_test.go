@@ -70,6 +70,22 @@ func TestListPackages(t *testing.T) { //nolint:funlen
 			},
 		},
 		{
+			name: "invalid version",
+			pkg: &aqua.Package{
+				Name:     "suzuki-shunsuke/tfcmt",
+				Registry: "standard",
+				Version:  "../../../../../attacker/evil/releases/download/v1/pwn.tar.gz?x=",
+			},
+			pkgNames: []string{},
+			failed:   true,
+			logs: []string{
+				`msg="ignore a package because the package version is invalid"`,
+				`error="the package version must not contain '..'"`,
+				`package_name=suzuki-shunsuke/tfcmt`,
+				`package_version="../../../../../attacker/evil/releases/download/v1/pwn.tar.gz?x="`,
+			},
+		},
+		{
 			name: "registry isn't found",
 			pkg: &aqua.Package{
 				Name:     "suzuki-shunsuke/tfcmt",
@@ -151,5 +167,42 @@ func TestListPackages(t *testing.T) { //nolint:funlen
 				t.Errorf("unexpected log: %s", out)
 			}
 		})
+	}
+}
+
+func TestListPackagesNotOverride_invalidVersion(t *testing.T) {
+	t.Parallel()
+	registries := map[string]*registry.Config{
+		"standard": {
+			PackageInfos: registry.PackageInfos{
+				{
+					Type:      "github_release",
+					RepoOwner: "suzuki-shunsuke",
+					RepoName:  "tfcmt",
+					Asset:     "tfcmt_{{.OS}}_{{.Arch}}.tar.gz",
+				},
+			},
+		},
+	}
+	cfg := &aqua.Config{
+		Packages: []*aqua.Package{
+			{Name: "suzuki-shunsuke/tfcmt", Registry: "standard", Version: "v4.0.0%2e%2e"},
+			{Name: "suzuki-shunsuke/tfcmt", Registry: "standard", Version: "v4.0.0"},
+		},
+		Registries: aqua.Registries{
+			"standard": {Name: "standard", Type: "local", Path: "registry.yaml"},
+		},
+	}
+	buf := &bytes.Buffer{}
+	logger := slog.New(slog.NewTextHandler(buf, nil))
+	pkgs, failed := config.ListPackagesNotOverride(logger, cfg, registries)
+	if !failed {
+		t.Error("failed should be true")
+	}
+	if len(pkgs) != 1 || pkgs[0].Package.Version != "v4.0.0" {
+		t.Errorf("only the valid package should be listed: %+v", pkgs)
+	}
+	if out := buf.String(); !strings.Contains(out, `msg="ignore a package because the package version is invalid"`) {
+		t.Errorf("unexpected log: %s", out)
 	}
 }

@@ -56,9 +56,11 @@ func (dl *GitHubReleaseDownloader) DownloadGitHubRelease(ctx context.Context, lo
 		// So at first aqua tries to download assets without GitHub API.
 		// And if it failed, aqua tries again with GitHub API.
 		// It avoids the rate limit of the access token.
+		// Each value is escaped by segment, so that a value can't change where the
+		// path ends (a '?' or '#') or which repository the URL points at.
 		b, length, err := dl.http.Download(ctx, fmt.Sprintf(
 			"https://github.com/%s/%s/releases/download/%s/%s",
-			param.RepoOwner, param.RepoName, param.Version, param.Asset,
+			escapePath(param.RepoOwner), escapePath(param.RepoName), escapePath(param.Version), escapePath(param.Asset),
 		))
 		if err == nil {
 			return b, length, nil
