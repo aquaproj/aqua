@@ -83,8 +83,10 @@ func (is *Installer) checkAndCopyFile(ctx context.Context, logger *slog.Logger, 
 }
 
 func (is *Installer) checkFileSrcGo(ctx context.Context, logger *slog.Logger, pkg *config.Package, file *registry.File) (string, error) {
-	pkgInfo := pkg.PackageInfo
-	exePath := filepath.Join(is.rootDir, "pkgs", pkgInfo.Type, "github.com", pkgInfo.RepoOwner, pkgInfo.RepoName, pkg.Package.Version, "bin", file.Name)
+	exePath, err := pkg.GoBuildPath(is.rootDir, "bin", file.Name)
+	if err != nil {
+		return "", fmt.Errorf("get the path of the executable file: %w", err)
+	}
 	if is.runtime.IsWindows() {
 		exePath += exeExt
 	}
@@ -92,7 +94,10 @@ func (is *Installer) checkFileSrcGo(ctx context.Context, logger *slog.Logger, pk
 	if err != nil {
 		return "", fmt.Errorf("render file dir: %w", err)
 	}
-	exeDir := filepath.Join(is.rootDir, "pkgs", pkgInfo.Type, "github.com", pkgInfo.RepoOwner, pkgInfo.RepoName, pkg.Package.Version, "src", dir)
+	exeDir, err := pkg.GoBuildPath(is.rootDir, "src", dir)
+	if err != nil {
+		return "", fmt.Errorf("get the directory to build: %w", err)
+	}
 	if _, err := os.Stat(exePath); err == nil {
 		return exePath, nil
 	}

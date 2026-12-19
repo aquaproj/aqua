@@ -5,12 +5,17 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/aquaproj/aqua/v2/pkg/config/aqua"
 	"github.com/aquaproj/aqua/v2/pkg/policy"
 )
 
 func (is *Installer) validatePackage(logger *slog.Logger, param *ParamInstallPackage) error {
 	pkg := param.Pkg
 	pkgInfo := pkg.PackageInfo
+
+	if err := aqua.ValidateVersion(pkg.Package.Version); err != nil {
+		return fmt.Errorf("invalid package: %w", err)
+	}
 
 	if err := pkgInfo.Validate(); err != nil {
 		return fmt.Errorf("invalid package: %w", err)
