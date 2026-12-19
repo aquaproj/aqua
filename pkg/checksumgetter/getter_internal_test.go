@@ -230,7 +230,7 @@ func TestGetter_getChecksumsFromChecksumFile_nestedAsset(t *testing.T) {
 	g := &Getter{}
 	const want = "89f744a88dad0e73866d06e79afccd5476152770c70101361566b234b0722101"
 	cs, err := g.getChecksumsFromChecksumFile(pkg,
-		map[string]struct{}{assetName: {}}, wantID,
+		assetIDs{assetName: {{id: wantID, fileID: "checksums.txt"}}}, wantID, "checksums.txt",
 		want+"  tool-linux-amd64\n"+
 			"1182217e827a44e22df22be4b95e5392f52530eaed52da5195b5f026d06f41f4  tool-darwin-arm64\n")
 	if err != nil {
