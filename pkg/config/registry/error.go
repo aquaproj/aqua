@@ -39,6 +39,14 @@ var (
 	// errRepoPathInvalid is returned when the owner or the name of a repository on a forge
 	// instance is written as anything but path segments.
 	errRepoPathInvalid = errors.New("repo_owner and repo_name must be path segments, with no dot segment and nothing a pattern is written with")
+	// errCratePathInvalid is returned when the crate of a cargo package isn't a path segment.
+	errCratePathInvalid = errors.New("crate must be a path segment, with no dot segment and nothing a pattern is written with")
+	// errGoInstallPathInvalid is returned when the path of a go_install package isn't a
+	// path under the type's directory.
+	errGoInstallPathInvalid = errors.New(`go_install path must be a path with no dot segment and no '\'`)
+	// errHTTPURLPathInvalid is returned when the URL of an http package can't be read as
+	// a path under the type's directory.
+	errHTTPURLPathInvalid = errors.New(`http url must be a URL with a host and a path, with no dot segment and no '\'`)
 	// errInvalidPackageType is returned when a package has an unrecognized type.
 	errInvalidPackageType = errors.New("package type is invalid")
 )

@@ -22,6 +22,7 @@ import (
 	"github.com/aquaproj/aqua/v2/pkg/runtime"
 	"github.com/invopop/jsonschema"
 	orderedmap "github.com/pb33f/ordered-map/v2"
+	"github.com/suzuki-shunsuke/slog-error/slogerr"
 )
 
 // Package type constants define the supported package installation methods.
@@ -772,19 +773,32 @@ func (p *PackageInfo) MaybeHasCommand(exeName string) bool { //nolint:cyclop
 var placeHolderTemplate = regexp.MustCompile(`{{.*?}}`)
 
 // PkgPaths returns all possible package installation paths for this package.
-// This includes paths for all version overrides and is used for package management.
-func (p *PackageInfo) PkgPaths() map[string]struct{} {
+// It includes paths for the current version and all version overrides.
+//
+// The paths are read by aqua remove, which removes them without the policy being checked,
+// so an error is returned when any of them is built from a value that isn't a path under
+// the type's directory. Nothing is returned then: none of the package's paths is to be
+// removed.
+func (p *PackageInfo) PkgPaths() (map[string]struct{}, error) {
 	m := map[string]struct{}{}
-	for _, a := range p.pkgPaths() {
+	paths, err := p.pkgPaths()
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range paths {
 		m[a] = struct{}{}
 	}
-	for _, vo := range p.VersionOverrides {
+	for i, vo := range p.VersionOverrides {
 		pkg := p.overrideVersion(vo)
-		for _, a := range pkg.pkgPaths() {
+		paths, err := pkg.pkgPaths()
+		if err != nil {
+			return nil, slogerr.With(err, "version_override_index", i) //nolint:wrapcheck
+		}
+		for _, a := range paths {
 			m[a] = struct{}{}
 		}
 	}
-	return m
+	return m, nil
 }
 
 // SLSASourceURI returns the source URI for SLSA provenance verification.
@@ -810,50 +824,114 @@ func (p *PackageInfo) SLSASourceURI() string {
 
 // pkgPaths returns the package installation paths for this specific package configuration.
 // This is used internally by PkgPaths to compute all possible paths.
-func (p *PackageInfo) pkgPaths() []string { //nolint:cyclop
+//
+// No path and no error means the package can't be placed: a value the path is built from
+// is missing. An error means a value is there but isn't a path under the type's directory.
+// aqua remove is given a registry's packages without validating them, and expands what it
+// reads here as a glob, so the values are checked here.
+func (p *PackageInfo) pkgPaths() ([]string, error) { //nolint:cyclop
 	if p.NoAsset || p.ErrorMessage != "" {
-		return nil
+		return nil, nil
 	}
 	if OnInstanceType(p.Type) {
-		// The host, the owner and the name are all read here as directories, and
-		// this is read by aqua remove, which is given a registry's packages without
-		// validating them and expands what it reads as a glob. Anything that isn't a
-		// path says no path at all, which is what a package the registry can't place
-		// already says.
-		host := p.GetHost()
-		if !hostOnly(host) || !p.HasRepo() || !p.repoPathOnly() {
-			return nil
-		}
-		return []string{filepath.Join(p.Type, host, p.RepoOwner, p.RepoName)}
+		return p.onInstancePkgPaths()
 	}
 	switch p.Type {
 	case PkgInfoTypeGitHubArchive, PkgInfoTypeGoBuild, PkgInfoTypeGitHubContent, PkgInfoTypeGitHubRelease:
 		if p.RepoOwner == "" || p.RepoName == "" {
-			return nil
+			return nil, nil
 		}
-		return []string{filepath.Join(p.Type, "github.com", p.RepoOwner, p.RepoName)}
+		if !pathSegment(p.RepoOwner) || !pathSegment(p.RepoName) {
+			return nil, slogerr.With(errRepoPathInvalid, "repo_owner", p.RepoOwner, "repo_name", p.RepoName) //nolint:wrapcheck
+		}
+		return []string{filepath.Join(p.Type, "github.com", p.RepoOwner, p.RepoName)}, nil
 	case PkgInfoTypeCargo:
 		if p.Crate == "" {
-			return nil
+			return nil, nil
 		}
-		return []string{filepath.Join(p.Type, "crates.io", p.Crate)}
+		if !pathSegment(p.Crate) {
+			return nil, slogerr.With(errCratePathInvalid, "crate", p.Crate) //nolint:wrapcheck
+		}
+		return []string{filepath.Join(p.Type, "crates.io", p.Crate)}, nil
 	case PkgInfoTypeGoInstall:
-		a := p.GetPath()
-		if a == "" {
-			return nil
-		}
-		return []string{filepath.Join(p.Type, filepath.FromSlash(placeHolderTemplate.ReplaceAllLiteralString(a, "*")))}
+		return p.goInstallPkgPaths()
 	case PkgInfoTypeHTTP:
-		if p.URL == "" {
-			return nil
-		}
-		u, err := url.Parse(placeHolderTemplate.ReplaceAllLiteralString(p.URL, "*"))
-		if err != nil {
-			return nil
-		}
-		return []string{filepath.Join(p.Type, u.Host, filepath.FromSlash(u.Path))}
+		return p.httpPkgPaths()
 	}
-	return nil
+	return nil, nil
+}
+
+// onInstancePkgPaths is pkgPaths for a package on a forge instance. The host, the owner
+// and the name are all read as directories.
+func (p *PackageInfo) onInstancePkgPaths() ([]string, error) {
+	host := p.GetHost()
+	if host == "" || !p.HasRepo() {
+		return nil, nil
+	}
+	if !hostOnly(host) {
+		return nil, slogerr.With(errHostInvalid, "host", host) //nolint:wrapcheck
+	}
+	if !p.repoPathOnly() {
+		return nil, slogerr.With(errRepoPathInvalid, "repo_owner", p.RepoOwner, "repo_name", p.RepoName) //nolint:wrapcheck
+	}
+	return []string{filepath.Join(p.Type, host, p.RepoOwner, p.RepoName)}, nil
+}
+
+// goInstallPkgPaths is pkgPaths for a go_install package.
+func (p *PackageInfo) goInstallPkgPaths() ([]string, error) {
+	a := p.GetPath()
+	if a == "" {
+		return nil, nil
+	}
+	// A template is a version or the like, which is a directory of its own: as a
+	// pattern it matches those, and never a dot segment.
+	a = placeHolderTemplate.ReplaceAllLiteralString(a, "*")
+	if !relPathOnly(a) {
+		return nil, slogerr.With(errGoInstallPathInvalid, "path", p.GetPath()) //nolint:wrapcheck
+	}
+	return []string{filepath.Join(p.Type, filepath.FromSlash(a))}, nil
+}
+
+// httpPkgPaths is pkgPaths for an http package.
+func (p *PackageInfo) httpPkgPaths() ([]string, error) {
+	if p.URL == "" {
+		return nil, nil
+	}
+	u, err := url.Parse(placeHolderTemplate.ReplaceAllLiteralString(p.URL, "*"))
+	if err != nil {
+		return nil, slogerr.With(errHTTPURLPathInvalid, "url", p.URL, "parse_error", err.Error()) //nolint:wrapcheck
+	}
+	// The path is the decoded one, so an escaped dot segment is a dot segment here,
+	// as it is in the path the package is installed at.
+	if !segmentOnly(u.Host) || !relPathOnly(u.Path) {
+		return nil, slogerr.With(errHTTPURLPathInvalid, "url", p.URL) //nolint:wrapcheck
+	}
+	return []string{filepath.Join(p.Type, u.Host, filepath.FromSlash(u.Path))}, nil
+}
+
+// segmentOnly says whether s is a single path segment that isn't a dot segment. Unlike
+// pathSegment, the characters of a pattern are allowed: they come from templates, which
+// stand for a version or the like.
+func segmentOnly(s string) bool {
+	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, `/\`)
+}
+
+// relPathOnly says whether s, a path separated by '/', stays under the directory it is
+// joined to and says something under it: no segment is a dot segment or holds a '\',
+// which is a separator on Windows, and at least one segment isn't empty. Empty segments,
+// as in a leading '/', are dropped by the join.
+func relPathOnly(s string) bool {
+	found := false
+	for seg := range strings.SplitSeq(s, "/") {
+		if seg == "" {
+			continue
+		}
+		if !segmentOnly(seg) {
+			return false
+		}
+		found = true
+	}
+	return found
 }
 
 // validateFileSources checks where the files beside the asset -- the checksum file, the
