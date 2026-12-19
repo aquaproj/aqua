@@ -98,7 +98,7 @@ func TestSplitByLockFile_noLockFile(t *testing.T) {
 // Once a lock file exists it is the only source. Falling back to a registry would
 // install something the lock file never described while the file still claims to say
 // what is installed.
-func TestSplitByLockFile_missingEntry(t *testing.T) {
+func TestSplitByLockFile_missingEntry(t *testing.T) { //nolint:funlen
 	t.Parallel()
 	rt := &runtime.Runtime{GOOS: "linux", GOARCH: "amd64"}
 	tests := []struct {
@@ -133,6 +133,28 @@ func TestSplitByLockFile_missingEntry(t *testing.T) {
 			name: "a package with no version",
 			pkg:  lockTestPackage("qux/qux", ""),
 			lf:   &lockfile.LockFile{},
+		},
+		{
+			// An alias becomes a link in $(aqua root-dir)/bin like a command does.
+			name: "a command alias that isn't a plain name",
+			pkg: &aqua.Package{
+				Name: "cli/cli", Version: "v2.1.0", Registry: "standard",
+				CommandAliases: []*aqua.CommandAlias{{Command: "gh", Alias: "../../../.bashrc"}},
+			},
+			lf: &lockfile.LockFile{Packages: []*lockfile.Entry{
+				{Name: "cli/cli", Version: "v2.1.0", OS: "linux", Arch: "amd64", Checksum: "aaa", Commands: []string{"gh"}},
+			}},
+		},
+		{
+			// A pending entry isn't read from its registry, but still gets its links.
+			name: "a command alias that isn't a plain name on a pending entry",
+			pkg: &aqua.Package{
+				Name: "cli/cli", Version: "v2.1.0", Registry: "standard",
+				CommandAliases: []*aqua.CommandAlias{{Command: "gh", Alias: "../../../.bashrc"}},
+			},
+			lf: &lockfile.LockFile{Packages: []*lockfile.Entry{
+				{Name: "cli/cli", Version: "v2.1.0", OS: "linux", Arch: "amd64", PendingUntil: "2099-01-01T00:00:00Z", Commands: []string{"gh"}},
+			}},
 		},
 	}
 	for _, tt := range tests {

@@ -248,8 +248,9 @@ func TestUnarchiver_Unarchive_symlinkOutsideAllowed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the escaping symlink must be created: %v", err)
 	}
-	if target != "/run" {
-		t.Fatalf("unexpected symlink target: %q", target)
+	// os.Symlink converts the slashes of the target to backslashes on Windows.
+	if exp := filepath.FromSlash("/run"); target != exp {
+		t.Fatalf("unexpected symlink target: %q, want %q", target, exp)
 	}
 	got, err := os.ReadFile(filepath.Join(dest, "bin/tool"))
 	if err != nil {
@@ -530,6 +531,78 @@ func TestUnarchiver_Unarchive_gnuSparse(t *testing.T) {
 	}
 }
 
+// TestUnarchiver_Unarchive_gnuSparse_relativeDest verifies that GNU sparse
+// files are extracted into a relative extraction directory, where the staging
+// directory the system tar extracts to is relative too. It changes the working
+// directory, so it cannot run in parallel.
+func TestUnarchiver_Unarchive_gnuSparse_relativeDest(t *testing.T) {
+	if _, err := exec.LookPath("tar"); err != nil {
+		t.Skip("the system tar command is required to extract GNU sparse archives")
+	}
+	archive, err := os.ReadFile(filepath.Join("testdata", "gnu-sparse.tar.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	t.Chdir(base)
+
+	src := &unarchive.File{
+		Filename: "gnu-sparse.tar.gz",
+		Body:     download.NewDownloadedFile(io.NopCloser(bytes.NewReader(archive)), nil),
+	}
+	if err := unarchive.New(osexec.New()).Unarchive(t.Context(), slog.New(slog.DiscardHandler), src, "out"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(base, "out", "sparse.img"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 131072 || string(got[:5]) != "HELLO" {
+		t.Fatalf("unexpected extracted file: size %d, head %q", len(got), got[:min(5, len(got))])
+	}
+}
+
+// TestUnarchiver_Unarchive_gnuSparse_symlinkedDest verifies that GNU sparse
+// files are extracted when the extraction directory is reached through a
+// symbolic link, such as a home directory on another mount. A path to the
+// archive relative to the staging directory would climb out of the link's
+// target on Unix, where ".." is resolved physically.
+func TestUnarchiver_Unarchive_gnuSparse_symlinkedDest(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("tar"); err != nil {
+		t.Skip("the system tar command is required to extract GNU sparse archives")
+	}
+	archive, err := os.ReadFile(filepath.Join("testdata", "gnu-sparse.tar.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	target := filepath.Join(base, "a", "b", "c")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(link, "out")
+
+	src := &unarchive.File{
+		Filename: "gnu-sparse.tar.gz",
+		Body:     download.NewDownloadedFile(io.NopCloser(bytes.NewReader(archive)), nil),
+	}
+	if err := unarchive.New(osexec.New()).Unarchive(t.Context(), slog.New(slog.DiscardHandler), src, dest); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(target, "out", "sparse.img"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 131072 || string(got[:5]) != "HELLO" {
+		t.Fatalf("unexpected extracted file: size %d, head %q", len(got), got[:min(5, len(got))])
+	}
+}
+
 // TestUnarchiver_Unarchive_gnuSparse_symlinkTraversal verifies that a GNU sparse
 // member cannot be used to bypass the symlink-traversal guards. Extracting a
 // sparse member shells out to the system tar, which applies no containment of its
@@ -696,6 +769,11 @@ func TestUnarchiver_Unarchive_gnuSparse_globMemberName(t *testing.T) {
 	}
 	if err := unarchive.New(osexec.New()).Unarchive(t.Context(), slog.New(slog.DiscardHandler), src, dest); err == nil {
 		t.Fatal("an error must be returned for a GNU sparse member whose name is a glob pattern")
+	}
+	if runtime.GOOS == "windows" {
+		// On Windows `a\b` is the path "a/b" the Go walk wrote the entry to, so
+		// whether the system tar wrote it can't be told from the path.
+		return
 	}
 	if _, err := os.Lstat(filepath.Join(dest, `a\b`)); err == nil {
 		t.Fatal(`the system tar extracted "a\b", an entry the Go walk never validated at that path`)

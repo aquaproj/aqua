@@ -26,7 +26,6 @@ import (
 	"maps"
 	"os"
 	"slices"
-	"strings"
 
 	"github.com/aquaproj/aqua/v2/pkg/config/registry"
 	"github.com/suzuki-shunsuke/slog-error/slogerr"
@@ -329,8 +328,10 @@ func (e *Entry) CheckCommands() error {
 	return nil
 }
 
+// validCommand says whether cmd is a single file name, by the same rule as the command
+// names in aqua.yaml and in the registries.
 func validCommand(cmd string) bool {
-	return cmd != "" && cmd != "." && cmd != ".." && !strings.ContainsAny(cmd, `/\:`) && !strings.ContainsRune(cmd, 0)
+	return registry.ValidateCommandName(cmd) == nil
 }
 
 var (

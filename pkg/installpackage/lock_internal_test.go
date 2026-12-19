@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -267,7 +268,7 @@ func TestInstaller_InstallPackages_lockedReadFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	param := &config.Param{RootDir: rootDir, MaxParallelism: 5}
-	rt := &runtime.Runtime{GOOS: "linux", GOARCH: "amd64"}
+	rt, linkName := lockTestRuntime(t, rootDir)
 	is := New(param, nil, rt, link.New(), nil, &checksum.Calculator{}, unarchive.New(nil), &cosign.MockVerifier{}, &slsa.MockVerifier{}, &minisign.MockVerifier{}, &packslip.MockVerifier{}, &ghattestation.MockVerifier{}, &MockGoInstallInstaller{}, &MockGoBuildInstaller{}, &MockCargoPackageInstaller{}, vacuum.NewMock(rootDir, nil, nil))
 	err := is.InstallPackages(t.Context(), logger, &ParamInstallPackages{
 		Config: &aqua.Config{
@@ -287,7 +288,60 @@ func TestInstaller_InstallPackages_lockedReadFailure(t *testing.T) {
 	if !errors.Is(err, ErrPrepareFailure) {
 		t.Errorf("got %v, want ErrPrepareFailure", err)
 	}
-	if _, err := os.Lstat(filepath.Join(rootDir, "bin", "go-tool")); err != nil {
+	if _, err := os.Lstat(filepath.Join(rootDir, "bin", linkName("go-tool"))); err != nil {
 		t.Errorf("the link of the other package must be created: %v", err)
 	}
+}
+
+// badFileLockSource answers with a definition of gh whose files include a name that
+// isn't a plain name.
+type badFileLockSource struct{}
+
+func (badFileLockSource) Locked(ctx context.Context, logger *slog.Logger, pkg *aqua.Package, entry *lockfile.Entry) (*lockfile.Package, error) {
+	def, err := fakeLockSource{}.Locked(ctx, logger, pkg, entry)
+	if err != nil {
+		return nil, err
+	}
+	def.Files = append(def.Files, &lockfile.File{Name: "../../../.bashrc"})
+	return def, nil
+}
+
+// The file names of the registry's definition become links in $(aqua root-dir)/bin, so a
+// target with one that isn't a plain name doesn't come back.
+func TestInstaller_resolveLockedTargets_invalidFileName(t *testing.T) {
+	t.Parallel()
+	is := newLockTestInstaller()
+	got, _, failed := is.resolveLockedTargets(t.Context(), slog.New(slog.DiscardHandler), []*Target{
+		lockedTestTarget("gh"),
+	}, &ParamInstallPackages{LockSource: badFileLockSource{}})
+	if !failed {
+		t.Error("a definition with an invalid file name is a failure")
+	}
+	if len(got) != 0 {
+		t.Errorf("got %d targets, want none", len(got))
+	}
+}
+
+// lockTestRuntime returns the runtime a test installs for, and the name aqua gives the
+// link of a command in $(aqua root-dir)/bin. On Windows aqua makes the links as hard links
+// to aqua-proxy.exe, named after the command with .exe, and it knows where aqua-proxy.exe
+// is only when it installs for Windows. So there the test installs for Windows and places
+// aqua-proxy.exe.
+func lockTestRuntime(t *testing.T, rootDir string) (*runtime.Runtime, func(cmd string) string) {
+	t.Helper()
+	if goruntime.GOOS != "windows" {
+		return &runtime.Runtime{GOOS: "linux", GOARCH: "amd64"}, func(cmd string) string { return cmd }
+	}
+	rt := &runtime.Runtime{GOOS: "windows", GOARCH: "amd64"}
+	pkgPath, err := proxyPkg().AbsPkgPath(rootDir, rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(pkgPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkgPath, "aqua-proxy.exe"), nil, 0o755); err != nil { //nolint:gosec
+		t.Fatal(err)
+	}
+	return rt, func(cmd string) string { return cmd + ".exe" }
 }

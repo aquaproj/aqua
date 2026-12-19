@@ -100,6 +100,74 @@ packages:
 			errMsg: "the package version must not contain '..'",
 		},
 		{
+			name: "invalid command alias",
+			rt: &runtime.Runtime{
+				GOOS:   osLinux,
+				GOARCH: archAmd64,
+			},
+			param: &config.Param{
+				CWD:            pathHomeFooWorkspace,
+				ConfigFilePath: "aqua.yaml",
+				RootDir:        pathHomeFooLocalShare,
+				MaxParallelism: 5,
+			},
+			exeName: pkgNameAquaInstaller,
+			files: map[string]string{
+				pathHomeFooWorkspaceAquaYaml: `registries:
+- type: local
+  name: standard
+  path: registry.yaml
+packages:
+- name: aquaproj/aqua-installer@v1.0.0
+  command_aliases:
+  - command: aqua-installer
+    alias: ../../../../.bashrc
+`,
+				pathHomeFooWorkspaceRegistryYaml: `packages:
+- type: github_content
+  repo_owner: aquaproj
+  repo_name: aqua-installer
+  path: aqua-installer
+`,
+			},
+			isErr:  true,
+			errMsg: "the command name must be a file name",
+		},
+		{
+			name: "invalid file name",
+			rt: &runtime.Runtime{
+				GOOS:   osLinux,
+				GOARCH: archAmd64,
+			},
+			param: &config.Param{
+				CWD:            pathHomeFooWorkspace,
+				ConfigFilePath: "aqua.yaml",
+				RootDir:        pathHomeFooLocalShare,
+				MaxParallelism: 5,
+			},
+			exeName: pkgNameAquaInstaller,
+			files: map[string]string{
+				pathHomeFooWorkspaceAquaYaml: `registries:
+- type: local
+  name: standard
+  path: registry.yaml
+packages:
+- name: aquaproj/aqua-installer@v1.0.0
+`,
+				pathHomeFooWorkspaceRegistryYaml: `packages:
+- type: github_content
+  repo_owner: aquaproj
+  repo_name: aqua-installer
+  path: aqua-installer
+  files:
+  - name: aqua-installer
+  - name: ../x
+`,
+			},
+			isErr:  true,
+			errMsg: "the command name must be a file name",
+		},
+		{
 			name: "normal",
 			rt: &runtime.Runtime{
 				GOOS:   osLinux,

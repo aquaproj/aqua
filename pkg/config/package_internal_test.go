@@ -1,6 +1,7 @@
 package config
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/aquaproj/aqua/v2/pkg/config/aqua"
@@ -258,7 +259,11 @@ func TestPackage_fileSrc(t *testing.T) { //nolint:funlen
 			},
 		},
 	}
-	rt := runtime.New(t.Context())
+	// The cases without rt expect the results on Linux, so they don't depend on the host OS.
+	rt := &runtime.Runtime{
+		GOOS:   "linux",
+		GOARCH: archAmd64,
+	}
 	for _, d := range data {
 		t.Run(d.title, func(t *testing.T) {
 			t.Parallel()
@@ -269,8 +274,9 @@ func TestPackage_fileSrc(t *testing.T) { //nolint:funlen
 			if err != nil {
 				t.Fatal(err)
 			}
-			if asset != d.exp {
-				t.Fatalf("wanted %v, got %v", d.exp, asset)
+			// fileSrc returns a path joined with the separator of the host OS.
+			if exp := filepath.FromSlash(d.exp); asset != exp {
+				t.Fatalf("wanted %v, got %v", exp, asset)
 			}
 		})
 	}

@@ -206,3 +206,101 @@ func TestListPackagesNotOverride_invalidVersion(t *testing.T) {
 		t.Errorf("unexpected log: %s", out)
 	}
 }
+
+func TestListPackages_invalidCommandName(t *testing.T) { //nolint:funlen
+	t.Parallel()
+	// ListPackages applies the overrides to the definitions it is given, so each call
+	// gets its own registries.
+	newRegistries := func() map[string]*registry.Config {
+		return map[string]*registry.Config{
+			"local": {
+				PackageInfos: registry.PackageInfos{
+					{
+						Type:      "github_release",
+						RepoOwner: "suzuki-shunsuke",
+						RepoName:  "tfcmt",
+						Asset:     "tfcmt_{{.OS}}_{{.Arch}}.tar.gz",
+					},
+					{
+						Type:      "github_release",
+						RepoOwner: "example",
+						RepoName:  "files",
+						Asset:     "files.tar.gz",
+						Files:     []*registry.File{{Name: "../../home/victim2.txt"}},
+					},
+					{
+						Type:      "github_release",
+						RepoOwner: "example",
+						RepoName:  "../../home/victim3.txt",
+						Asset:     "default.tar.gz",
+					},
+					{
+						Type:      "github_release",
+						RepoOwner: "example",
+						RepoName:  "override",
+						Asset:     "override.tar.gz",
+						Overrides: []*registry.Override{
+							{GOOS: "linux", Files: []*registry.File{{Name: "../x"}}},
+						},
+					},
+				},
+			},
+		}
+	}
+	cfg := &aqua.Config{
+		Packages: []*aqua.Package{
+			{
+				Name: "suzuki-shunsuke/tfcmt", Registry: "local", Version: "v4.0.0",
+				CommandAliases: []*aqua.CommandAlias{{Command: "tfcmt", Alias: "../../home/victim.txt"}},
+			},
+			{
+				Name: "suzuki-shunsuke/tfcmt", Registry: "local", Version: "v4.0.0",
+				CommandAliases: []*aqua.CommandAlias{{Command: "a/tfcmt", Alias: "tfcmt2"}},
+			},
+			{Name: "example/files", Registry: "local", Version: "v1.0.0"},
+			{Name: "example/../../home/victim3.txt", Registry: "local", Version: "v1.0.0"},
+			{Name: "example/override", Registry: "local", Version: "v1.0.0"},
+			{
+				Name: "suzuki-shunsuke/tfcmt", Registry: "local", Version: "v4.1.0",
+				CommandAliases: []*aqua.CommandAlias{{Command: "tfcmt", Alias: "tfcmt2"}},
+			},
+		},
+		Registries: aqua.Registries{
+			"local": {Name: "local", Type: "local", Path: "registry.yaml"},
+		},
+	}
+	rt := &runtime.Runtime{GOOS: "linux", GOARCH: "amd64"}
+	buf := &bytes.Buffer{}
+	logger := slog.New(slog.NewTextHandler(buf, nil))
+	pkgs, failed := config.ListPackages(logger, cfg, rt, newRegistries())
+	if !failed {
+		t.Error("failed should be true")
+	}
+	if len(pkgs) != 1 || pkgs[0].Package.Version != "v4.1.0" {
+		t.Errorf("only the valid package should be listed: %+v", pkgs)
+	}
+	out := buf.String()
+	for _, attr := range []string{
+		"command_alias=../../home/victim.txt",
+		"command_alias_command=a/tfcmt",
+		"file_name=../../home/victim2.txt",
+		"file_name=../../home/victim3.txt",
+		"file_name=../x",
+	} {
+		if !strings.Contains(out, attr) {
+			t.Errorf("the log doesn't contain %q: %s", attr, out)
+		}
+	}
+	if !strings.Contains(out, `msg="ignore a package because a command name is invalid"`) {
+		t.Errorf("unexpected log: %s", out)
+	}
+
+	pkgs, failed = config.ListPackagesNotOverride(slog.New(slog.DiscardHandler), cfg, newRegistries())
+	if !failed {
+		t.Error("failed should be true")
+	}
+	// The override isn't applied, so example/override is listed.
+	if len(pkgs) != 2 {
+		t.Errorf("only the valid packages should be listed: %+v", pkgs)
+	}
+}

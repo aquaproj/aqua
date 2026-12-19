@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"testing"
 
 	"github.com/aquaproj/aqua/v2/pkg/checksum"
@@ -80,14 +81,14 @@ func TestInstaller_InstallPackages_pending(t *testing.T) { //nolint:funlen,cyclo
 				t.Fatal(err)
 			}
 			param := &config.Param{RootDir: rootDir, MaxParallelism: 5, OnlyLink: d.onlyLink}
-			rt := &runtime.Runtime{GOOS: "linux", GOARCH: "amd64"}
+			rt, linkName := lockTestRuntime(t, rootDir)
 			registries := aqua.Registries{"standard": {Name: "standard", Type: "github_content", RepoOwner: "aquaproj", RepoName: "aqua-registry", Ref: "v4.0.0", Path: "registry.yaml"}}
 			cfg := &aqua.Config{
 				Registries: registries,
 				Packages:   []*aqua.Package{{Name: "cli/cli", Version: "v2.1.0", Registry: "standard"}},
 			}
 			lf := &lockfile.LockFile{Packages: []*lockfile.Entry{
-				{Name: "cli/cli", Version: "v2.1.0", OS: "linux", Arch: "amd64", Commands: []string{"gh"}, PendingUntil: "2026-12-13T23:42:00Z"},
+				{Name: "cli/cli", Version: "v2.1.0", OS: rt.GOOS, Arch: rt.GOARCH, Commands: []string{"gh"}, PendingUntil: "2026-12-13T23:42:00Z"},
 			}}
 			locked, _, err := installpackage.SplitByLockFile(logger, lf, cfg, rt)
 			if err != nil {
@@ -126,9 +127,29 @@ func TestInstaller_InstallPackages_pending(t *testing.T) { //nolint:funlen,cyclo
 			if got := errors.Is(err, installpackage.ErrPrepareFailure); got != d.prepareFailure {
 				t.Errorf("errors.Is(%v, ErrPrepareFailure) = %v, want %v", err, got, d.prepareFailure)
 			}
-			if _, err := os.Lstat(filepath.Join(rootDir, "bin", "gh")); err != nil {
+			if _, err := os.Lstat(filepath.Join(rootDir, "bin", linkName("gh"))); err != nil {
 				t.Errorf("the link of gh must be created: %v", err)
 			}
 		})
 	}
+}
+
+// lockTestRuntime returns the runtime a test installs for, and the name aqua gives the
+// link of a command in $(aqua root-dir)/bin. On Windows aqua makes the links as hard links
+// to aqua-proxy.exe, named after the command with .exe, and it knows where aqua-proxy.exe
+// is only when it installs for Windows. So there the test installs for Windows and places
+// aqua-proxy.exe.
+func lockTestRuntime(t *testing.T, rootDir string) (*runtime.Runtime, func(cmd string) string) {
+	t.Helper()
+	if goruntime.GOOS != "windows" {
+		return &runtime.Runtime{GOOS: "linux", GOARCH: "amd64"}, func(cmd string) string { return cmd }
+	}
+	proxy := filepath.Join(rootDir, "internal", "pkgs", "github_release", "github.com", "aquaproj", "aqua-proxy", installpackage.ProxyVersion, "aqua-proxy_windows_amd64.tar.gz", "aqua-proxy.exe")
+	if err := os.MkdirAll(filepath.Dir(proxy), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(proxy, nil, 0o755); err != nil { //nolint:gosec
+		t.Fatal(err)
+	}
+	return &runtime.Runtime{GOOS: "windows", GOARCH: "amd64"}, func(cmd string) string { return cmd + ".exe" }
 }

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
 
@@ -349,7 +350,14 @@ func Test_installer_InstallPackages(t *testing.T) { //nolint:funlen,maintidx
 			t.Parallel()
 			ctx := t.Context()
 			dir := t.TempDir()
-			testutil.WriteFiles(t, dir, d.files)
+			var dirs []string
+			if goruntime.GOOS == "windows" && len(d.links) > 0 {
+				d.rt, d.files = toWindows(d.files)
+				d.links = nil
+				// The symbolic links created the bin directory, where the hard links go.
+				dirs = append(dirs, d.binDir)
+			}
+			testutil.WriteFiles(t, dir, d.files, dirs...)
 			testutil.RootParam(dir, d.param)
 			linker := link.New()
 			for dest, src := range d.links {
@@ -431,6 +439,34 @@ func Test_installer_InstallPackage(t *testing.T) { //nolint:funlen
 			},
 			isErr:  true,
 			errMsg: "the package version must not contain '..'",
+		},
+		{
+			name: "invalid command alias",
+			rt: &runtime.Runtime{
+				GOOS:   osLinux,
+				GOARCH: archAmd64,
+			},
+			pkg: &config.Package{
+				PackageInfo: &registry.PackageInfo{
+					Type:      pkgTypeGitHubRelease,
+					RepoOwner: repoSuzukiShunsuke,
+					RepoName:  repoNameCiInfo,
+					Asset:     tmplCiInfoAsset,
+				},
+				Package: &aqua.Package{
+					Name:     repoSuzukiShunsukeCiInfo,
+					Registry: regTypeStandard,
+					Version:  versionV203,
+					CommandAliases: []*aqua.CommandAlias{
+						{Command: repoNameCiInfo, Alias: "../../../../.bashrc"},
+					},
+				},
+			},
+			param: &config.Param{
+				RootDir: pathRoot,
+			},
+			isErr:  true,
+			errMsg: "the command name must be a file name",
 		},
 		{
 			name: "cargo version starting with a hyphen",
@@ -527,4 +563,18 @@ func Test_installer_InstallPackage(t *testing.T) { //nolint:funlen
 			}
 		})
 	}
+}
+
+// toWindows converts a test case for Linux that links commands to Windows.
+// On Windows aqua links a command with a hard link bin/<command>.exe to
+// aqua-proxy.exe whatever the runtime it is given, so the case runs with the
+// Windows runtime, whose asset and file names differ, and with aqua-proxy.exe.
+// The symbolic links for Linux aren't needed.
+func toWindows(files map[string]string) (*runtime.Runtime, map[string]string) {
+	winFiles := make(map[string]string, len(files)+1)
+	for k, v := range files {
+		winFiles[strings.Replace(k, "_linux_amd64.tar.gz/ci-info", "_windows_amd64.tar.gz/ci-info.exe", 1)] = v
+	}
+	winFiles[pathRoot+"/internal/pkgs/github_release/github.com/aquaproj/aqua-proxy/"+installpackage.ProxyVersion+"/aqua-proxy_windows_amd64.tar.gz/aqua-proxy.exe"] = ""
+	return &runtime.Runtime{GOOS: "windows", GOARCH: archAmd64}, winFiles
 }

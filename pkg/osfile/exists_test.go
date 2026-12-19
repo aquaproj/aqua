@@ -3,6 +3,7 @@ package osfile_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/aquaproj/aqua/v2/pkg/osfile"
@@ -39,6 +40,9 @@ func TestExists(t *testing.T) {
 func TestExists_unreadableParent(t *testing.T) {
 	t.Parallel()
 
+	if runtime.GOOS == "windows" {
+		t.Skip("os.Chmod can't make a directory unsearchable on Windows: it only toggles the read-only attribute")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses directory permissions")
 	}
