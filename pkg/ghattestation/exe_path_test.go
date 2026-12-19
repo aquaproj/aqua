@@ -1,6 +1,7 @@
 package ghattestation_test
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -35,8 +36,8 @@ func TestExePath(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got != d.want {
-				t.Errorf("got %q, want %q", got, d.want)
+			if want := filepath.FromSlash(d.want); got != want {
+				t.Errorf("got %q, want %q", got, want)
 			}
 		})
 	}
