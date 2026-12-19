@@ -606,13 +606,26 @@ func (h *handler) extractSparseMembers(ctx context.Context, file string) error {
 	}
 	defer os.RemoveAll(stagingDir)
 
+	// The tar runs in the directory of the archive, so -C needs an absolute
+	// path: the staging directory is relative when dest is.
+	absStagingDir, err := filepath.Abs(stagingDir)
+	if err != nil {
+		return fmt.Errorf("get the absolute path of the staging directory for GNU sparse files: %w", err)
+	}
+
+	// The archive is passed as "./<name>" in its own directory rather than as
+	// its absolute path. GNU tar takes an archive name with a colon before any
+	// slash as host:path on a remote host, so "C:\..." on Windows fails with
+	// "Cannot connect to C: resolve failed" when the tar on PATH is GNU tar,
+	// such as the one Git for Windows ships.
 	// "--" terminates option parsing so a member name starting with "-" is
 	// treated as an operand, not a flag.
-	args := []string{"-x", "-f", file, "-C", stagingDir, "--"}
+	args := []string{"-x", "-f", "./" + filepath.Base(file), "-C", absStagingDir, "--"}
 	for _, m := range h.sparseMembers {
 		args = append(args, m.name)
 	}
 	cmd := osexec.Command(ctx, "tar", args...)
+	cmd.Dir = filepath.Dir(file)
 	if _, err := h.executor.ExecAndOutputWhenFailure(cmd); err != nil {
 		return fmt.Errorf("extract GNU sparse files with the system tar command (a `tar` binary on PATH is required for GNU sparse archives): %w", err)
 	}

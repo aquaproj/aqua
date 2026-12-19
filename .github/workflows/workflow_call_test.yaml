@@ -86,6 +86,34 @@ jobs:
             exit 1
           fi
 
+  # The unit tests on Linux never run the branches for Windows,
+  # such as how unarchive decides whether a path escapes the destination there.
+  # -race isn't given: it requires cgo on Windows, and the job on Linux runs it.
+  test-windows:
+    timeout-minutes: 30
+    runs-on: windows-2025
+    needs: gomodule
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Use only the modules downloaded in the gomodule job.
+      GOPROXY: "off"
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: suzuki-shunsuke/download-go-module-action/restore@v0.0.10
+
+      - run: go test ./...
+
   test-goreleaser:
     uses: ./.github/workflows/test-goreleaser.yaml
     needs: path-filter

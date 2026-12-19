@@ -1,6 +1,7 @@
 package aqua_test
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/aquaproj/aqua/v2/pkg/config/aqua"
@@ -187,8 +188,8 @@ func TestRegistry_FilePath(t *testing.T) {
 			if d.isErr {
 				t.Fatal("error must be returned")
 			}
-			if p != d.exp {
-				t.Fatalf("wanted %s, got %s", d.exp, p)
+			if exp := filepath.FromSlash(d.exp); p != exp {
+				t.Fatalf("wanted %s, got %s", exp, p)
 			}
 		})
 	}

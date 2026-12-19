@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	goruntime "runtime"
+	"strings"
 	"testing"
 
 	"github.com/aquaproj/aqua/v2/pkg/checksum"
@@ -348,6 +350,10 @@ func Test_installer_InstallPackages(t *testing.T) { //nolint:funlen,maintidx
 			t.Parallel()
 			ctx := t.Context()
 			dir := t.TempDir()
+			if goruntime.GOOS == "windows" && len(d.links) > 0 {
+				d.rt, d.files = toWindows(d.files)
+				d.links = nil
+			}
 			testutil.WriteFiles(t, dir, d.files)
 			testutil.RootParam(dir, d.param)
 			linker := link.New()
@@ -464,4 +470,18 @@ func Test_installer_InstallPackage(t *testing.T) { //nolint:funlen
 			}
 		})
 	}
+}
+
+// toWindows converts a test case for Linux that links commands to Windows.
+// On Windows aqua links a command with a hard link bin/<command>.exe to
+// aqua-proxy.exe whatever the runtime it is given, so the case runs with the
+// Windows runtime, whose asset and file names differ, and with aqua-proxy.exe.
+// The symbolic links for Linux aren't needed.
+func toWindows(files map[string]string) (*runtime.Runtime, map[string]string) {
+	winFiles := make(map[string]string, len(files)+1)
+	for k, v := range files {
+		winFiles[strings.Replace(k, "_linux_amd64.tar.gz/ci-info", "_windows_amd64.tar.gz/ci-info.exe", 1)] = v
+	}
+	winFiles[pathRoot+"/internal/pkgs/github_release/github.com/aquaproj/aqua-proxy/"+installpackage.ProxyVersion+"/aqua-proxy_windows_amd64.tar.gz/aqua-proxy.exe"] = ""
+	return &runtime.Runtime{GOOS: "windows", GOARCH: archAmd64}, winFiles
 }

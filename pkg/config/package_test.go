@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/aquaproj/aqua/v2/pkg/config"
@@ -265,8 +266,8 @@ func TestPackageInfo_PkgPath(t *testing.T) { //nolint:funlen
 			if err != nil {
 				t.Fatal(err)
 			}
-			if pkgPath != d.exp {
-				t.Fatalf("wanted %v, got %v", d.exp, pkgPath)
+			if exp := filepath.FromSlash(d.exp); pkgPath != exp {
+				t.Fatalf("wanted %v, got %v", exp, pkgPath)
 			}
 		})
 	}

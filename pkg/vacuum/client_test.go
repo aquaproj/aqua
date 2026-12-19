@@ -257,7 +257,8 @@ func TestClient_FindAll(t *testing.T) {
 			}
 			a := make(map[string]string, len(timestamps))
 			for k, v := range timestamps {
-				a[k] = vacuum.FormatTime(v)
+				// The keys are joined with the separator of the host OS.
+				a[filepath.ToSlash(k)] = vacuum.FormatTime(v)
 			}
 			if diff := cmp.Diff(tt.exp, a); diff != "" {
 				t.Fatal(diff)

@@ -1,7 +1,7 @@
 ---
-# Temporary: run all the unit tests on Windows once to count the failures.
+# Temporary: check GNU sparse extraction on Windows with bsdtar (C:\Windows\System32\tar.exe).
 # This pull request is closed without being merged.
-name: Windows unit test (temporary)
+name: Windows unit test with bsdtar (temporary)
 on: pull_request
 permissions: {}
 jobs:
@@ -21,6 +21,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - run: go test -count=1 ./... 2>&1 | tee test.log
-      - if: always()
-        run: grep -E '^(--- FAIL|FAIL|panic)' test.log || true
+      - run: |
+          export PATH="/c/Windows/System32:$PATH"
+          command -v tar
+          tar --version
+          go test -count=1 -v -run 'gnuSparse' ./pkg/unarchive/

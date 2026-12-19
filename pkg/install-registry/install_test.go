@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	goruntime "runtime"
 	"testing"
 
 	"github.com/aquaproj/aqua/v2/pkg/config"
@@ -31,6 +32,11 @@ import (
 // of the registry it caches, but it is not what this change is about.
 func assertRegistryFilesArePrivate(t *testing.T, dir string) {
 	t.Helper()
+	if goruntime.GOOS == "windows" {
+		// Windows has no Unix permission bits: Go reports 0666 for every file
+		// that isn't read-only.
+		return
+	}
 	if err := filepath.WalkDir(dir, func(p string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
