@@ -299,10 +299,13 @@ func (is *Installer) verifyChecksum(ctx context.Context, logger *slog.Logger, pa
 		logger.Debug("set a calculated checksum",
 			"checksum_id", checksumID,
 			"checksum", calculatedSum)
+		// The checksum calculated is recorded with the algorithm it was calculated
+		// with. A JSON checksum file that doesn't list the asset leaves the checksum
+		// configuration enabled, whose algorithm may be another.
 		chksum = &checksum.Checksum{
 			ID:        checksumID,
 			Checksum:  calculatedSum,
-			Algorithm: pkgInfo.Checksum.GetAlgorithm(),
+			Algorithm: algorithm,
 		}
 	}
 	if !param.SkipSetChecksum {

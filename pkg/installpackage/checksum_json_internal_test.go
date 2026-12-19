@@ -28,27 +28,44 @@ func TestInstaller_verifyChecksum_json(t *testing.T) { //nolint:funlen
 	data := []struct {
 		name       string
 		version    string
+		algorithm  string
 		calculated string
 		exp        string
+		expAlgo    string
 		isErr      bool
 	}{
 		{
 			name:       "the manifest lists the asset",
 			version:    "3.13.0",
+			algorithm:  "sha256",
+			expAlgo:    "sha256",
 			calculated: listed,
 			exp:        listed,
 		},
 		{
 			name:       "the asset doesn't match the manifest",
 			version:    "3.13.0",
+			algorithm:  "sha256",
 			calculated: calculated,
 			isErr:      true,
 		},
 		{
 			name:       "the manifest lists another version",
 			version:    "3.7.0",
+			algorithm:  "sha256",
+			expAlgo:    "sha256",
 			calculated: calculated,
 			exp:        calculated,
+		},
+		{
+			// The checksum calculated is sha256 whatever the configuration's
+			// algorithm, and is recorded as such.
+			name:       "the manifest lists another version, sha512",
+			version:    "3.7.0",
+			algorithm:  "sha512",
+			calculated: calculated,
+			exp:        calculated,
+			expAlgo:    "sha256",
 		},
 	}
 	logger := slog.New(slog.DiscardHandler)
@@ -67,7 +84,7 @@ func TestInstaller_verifyChecksum_json(t *testing.T) { //nolint:funlen
 							Type:       "http",
 							URL:        "https://prod.download.cli.kiro.dev/stable/latest/manifest.json",
 							FileFormat: "json",
-							Algorithm:  "sha256",
+							Algorithm:  d.algorithm,
 							Expr:       `Content.version != Version ? {} : fromPairs(map(Content.packages, {[split(.download, "/")[-1], .sha256]}))`,
 						},
 					},
@@ -92,8 +109,8 @@ func TestInstaller_verifyChecksum_json(t *testing.T) { //nolint:funlen
 				t.Fatal(err)
 			}
 			c := checksums.Get(checksumID)
-			if c == nil || !strings.EqualFold(c.Checksum, d.exp) {
-				t.Fatalf("recorded %+v, wanted %s", c, d.exp)
+			if c == nil || !strings.EqualFold(c.Checksum, d.exp) || c.Algorithm != d.expAlgo {
+				t.Fatalf("recorded %+v, wanted %s %s", c, d.expAlgo, d.exp)
 			}
 		})
 	}

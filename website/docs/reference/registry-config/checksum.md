@@ -140,7 +140,7 @@ an asset's name is often the same across versions, and returning the checksums o
 
 When the map doesn't have the asset, aqua calculates the checksum from the asset instead, as it does with no checksum file:
 `aqua lock update` and `aqua update-checksum` download the asset to calculate its checksum, and `aqua install` records the checksum of the downloaded asset.
-The other formats fail when the checksum file doesn't list the asset.
+With the other formats, `aqua install` fails when the checksum file doesn't list the asset.
 
 aqua fails when the file isn't JSON, when the expression fails, or when it returns something other than a map of strings.
 
