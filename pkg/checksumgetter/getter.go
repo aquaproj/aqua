@@ -126,15 +126,32 @@ func (g *Getter) GetVerified(ctx context.Context, logger *slog.Logger, checksums
 }
 
 // assetIDs maps the asset name of each environment to the checksum IDs it is recorded
-// under. An asset is usually one ID, but two environments can download files of the
-// same name from different URLs.
-type assetIDs map[string][]string
+// under, with the checksum file each environment reads. An asset is usually one ID,
+// but environments can download files of the same name from different URLs: a type
+// http package's asset is the URL's base name.
+type assetIDs map[string][]assetID
 
-func (a assetIDs) add(asset, id string) {
+// assetID is the checksum ID of one environment's asset, and the ID of the checksum
+// file that environment reads (see config.Package.RenderChecksumFileID).
+type assetID struct {
+	id     string
+	fileID string
+}
+
+func (a assetIDs) add(asset string, id assetID) {
 	if slices.Contains(a[asset], id) {
 		return
 	}
 	a[asset] = append(a[asset], id)
+}
+
+// renderChecksumFileID returns the ID of the checksum file the package reads in the
+// environment, or an error if it reads none.
+func renderChecksumFileID(pkg *config.Package, rt *runtime.Runtime) (string, error) {
+	if !pkg.PackageInfo.Checksum.GetEnabled() {
+		return "", nil
+	}
+	return pkg.RenderChecksumFileID(rt) //nolint:wrapcheck
 }
 
 // getPkgs returns the package of each environment, and the checksum IDs of each
@@ -167,7 +184,9 @@ func (g *Getter) getPkgs(pkg *config.Package, rts []*runtime.Runtime) (map[strin
 		// An ID that can't be had is left out: updatePackageByRuntime asks for it
 		// again and reports the error with the environment's context.
 		if id, err := pkgWithEnv.ChecksumID(rt); err == nil && id != "" {
-			assets.add(asset, id)
+			// A package with no checksum file has no file ID, and none is read.
+			fileID, _ := renderChecksumFileID(pkgWithEnv, rt)
+			assets.add(asset, assetID{id: id, fileID: fileID})
 		}
 		pkgs[resolve.RuntimeKey(rt)] = pkgWithEnv
 	}
@@ -299,10 +318,10 @@ func (g *Getter) getChecksums(ctx context.Context, logger *slog.Logger, pkg *con
 		return nil, nil
 	}
 	checksumFiles[checksumFileID] = struct{}{}
-	return g.dlAndVerifyChecksumFile(ctx, logger, pkg, rt, assetNames, checksumID)
+	return g.dlAndVerifyChecksumFile(ctx, logger, pkg, rt, assetNames, checksumID, checksumFileID)
 }
 
-func (g *Getter) dlAndVerifyChecksumFile(ctx context.Context, logger *slog.Logger, pkg *config.Package, rt *runtime.Runtime, assetNames assetIDs, checksumID string) ([]*checksum.Checksum, error) {
+func (g *Getter) dlAndVerifyChecksumFile(ctx context.Context, logger *slog.Logger, pkg *config.Package, rt *runtime.Runtime, assetNames assetIDs, checksumID, checksumFileID string) ([]*checksum.Checksum, error) {
 	logger.Debug("downloading a checksum file")
 	file, _, err := g.chkDL.DownloadChecksum(ctx, logger, rt, pkg)
 	if err != nil {
@@ -327,7 +346,7 @@ func (g *Getter) dlAndVerifyChecksumFile(ctx context.Context, logger *slog.Logge
 	if err != nil {
 		return nil, fmt.Errorf("verify the checksum file: %w", err)
 	}
-	cs, err := g.getChecksumsFromChecksumFile(pkg, assetNames, checksumID, strings.TrimSpace(string(b)))
+	cs, err := g.getChecksumsFromChecksumFile(pkg, assetNames, checksumID, checksumFileID, strings.TrimSpace(string(b)))
 	if err != nil {
 		return nil, err
 	}
@@ -338,7 +357,11 @@ func (g *Getter) dlAndVerifyChecksumFile(ctx context.Context, logger *slog.Logge
 	return cs, nil
 }
 
-func (g *Getter) getChecksumsFromChecksumFile(pkg *config.Package, assetNames assetIDs, checksumID string, checksumFile string) ([]*checksum.Checksum, error) {
+// getChecksumsFromChecksumFile returns the checksums the checksum file lists for the
+// environments that read it. An environment that reads another checksum file is left
+// to its own: a file names an asset by its file name alone, and environments that
+// download files of the same name from different URLs each have their own file.
+func (g *Getter) getChecksumsFromChecksumFile(pkg *config.Package, assetNames assetIDs, checksumID, checksumFileID, checksumFile string) ([]*checksum.Checksum, error) {
 	pkgInfo := pkg.PackageInfo
 	m, s, err := checksum.ParseChecksumFileOfVersion(checksumFile, pkgInfo.Checksum, checksum.PackageVersion(pkg.Package))
 	if err != nil {
@@ -376,8 +399,11 @@ func (g *Getter) getChecksumsFromChecksumFile(pkg *config.Package, assetNames as
 			}
 		}
 		for _, id := range ids {
+			if id.fileID != checksumFileID {
+				continue
+			}
 			arr = append(arr, &checksum.Checksum{
-				ID:        id,
+				ID:        id.id,
 				Checksum:  chksum,
 				Algorithm: pkgInfo.Checksum.GetAlgorithm(),
 			})

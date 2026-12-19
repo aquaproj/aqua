@@ -13,6 +13,7 @@ import (
 	"github.com/aquaproj/aqua/v2/pkg/config"
 	"github.com/aquaproj/aqua/v2/pkg/config/aqua"
 	"github.com/aquaproj/aqua/v2/pkg/config/registry"
+	"github.com/aquaproj/aqua/v2/pkg/domain"
 	"github.com/aquaproj/aqua/v2/pkg/download"
 	"github.com/aquaproj/aqua/v2/pkg/runtime"
 )
@@ -242,5 +243,89 @@ func TestGetter_GetVerified_jsonInvalidChecksum(t *testing.T) {
 	}
 	if err := g.GetVerified(t.Context(), slog.New(slog.DiscardHandler), checksum.New(), newKiroPkg("3.13.0", chk), nil); err == nil {
 		t.Fatal("a checksum whose length doesn't match the algorithm must not be recorded")
+	}
+}
+
+// perEnvChecksumDownloader serves a checksum file of its own for each environment.
+type perEnvChecksumDownloader struct {
+	bodies map[string]string
+}
+
+func (d *perEnvChecksumDownloader) DownloadChecksum(_ context.Context, _ *slog.Logger, rt *runtime.Runtime, pkg *config.Package) (io.ReadCloser, int64, error) {
+	u, err := pkg.RenderChecksumURL(rt)
+	if err != nil {
+		return nil, 0, err //nolint:wrapcheck
+	}
+	body, ok := d.bodies[u]
+	if !ok {
+		return nil, 0, io.ErrUnexpectedEOF
+	}
+	return io.NopCloser(strings.NewReader(body)), 0, nil
+}
+
+func (d *perEnvChecksumDownloader) GetReleaseAssets(_ context.Context, _ *slog.Logger, _ *config.Package) (domain.ReleaseAssets, error) {
+	return nil, nil //nolint:nilnil
+}
+
+// A type http package whose asset has the same name in every environment, with a
+// checksum file of its own for each, like rust-lang/rustup: each environment records
+// the checksum its own file lists.
+func TestGetter_GetVerified_checksumFilePerEnv(t *testing.T) {
+	t.Parallel()
+	pkg := &config.Package{
+		Package: &aqua.Package{Name: "rust-lang/rustup", Version: "1.28.2"},
+		PackageInfo: &registry.PackageInfo{
+			Type:   "http",
+			URL:    "https://static.rust-lang.org/rustup/archive/{{.Version}}/{{.Arch}}-{{.OS}}/rustup-init",
+			Format: "raw",
+			Replacements: registry.Replacements{
+				"amd64":  "x86_64",
+				"arm64":  "aarch64",
+				"darwin": "apple-darwin",
+				"linux":  "unknown-linux-gnu",
+			},
+			SupportedEnvs: registry.SupportedEnvs{"linux", "darwin"},
+			Checksum: &registry.Checksum{
+				Type:      "http",
+				URL:       "https://static.rust-lang.org/rustup/archive/{{.Version}}/{{.Arch}}-{{.OS}}/rustup-init.sha256",
+				Algorithm: "sha256",
+			},
+		},
+	}
+	exp := map[string]string{
+		"linux/amd64":  strings.Repeat("1", 64),
+		"linux/arm64":  strings.Repeat("2", 64),
+		"darwin/amd64": strings.Repeat("3", 64),
+		"darwin/arm64": strings.Repeat("4", 64),
+	}
+	triples := map[string]string{
+		"linux/amd64":  "x86_64-unknown-linux-gnu",
+		"linux/arm64":  "aarch64-unknown-linux-gnu",
+		"darwin/amd64": "x86_64-apple-darwin",
+		"darwin/arm64": "aarch64-apple-darwin",
+	}
+	bodies := make(map[string]string, len(exp))
+	for env, sum := range exp {
+		bodies["https://static.rust-lang.org/rustup/archive/1.28.2/"+triples[env]+"/rustup-init.sha256"] = sum + " *./rustup-init\n"
+	}
+	g := &Getter{
+		chkDL:                &perEnvChecksumDownloader{bodies: bodies},
+		downloader:           &download.Mock{Err: io.ErrUnexpectedEOF},
+		checksumFileVerifier: &MockChecksumFileVerifier{},
+	}
+	checksums := checksum.New()
+	if err := g.GetVerified(t.Context(), slog.New(slog.DiscardHandler), checksums, pkg, nil); err != nil {
+		t.Fatal(err)
+	}
+	for env := range exp {
+		goos, goarch, _ := strings.Cut(env, "/")
+		id, err := pkg.ChecksumID(&runtime.Runtime{GOOS: goos, GOARCH: goarch})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := checksums.Get(id)
+		if c == nil || !strings.EqualFold(c.Checksum, exp[env]) {
+			t.Fatalf("the checksum of %s (%s) is %+v, wanted %s", env, id, c, exp[env])
+		}
 	}
 }

@@ -165,7 +165,7 @@ cd76fbe5150c06f4928c8c00759bf54237c85c4cff829d4a6a19628709ca2aa7  ar2_darwin_arm
 		checksumFileVerifier: &MockChecksumFileVerifier{ChecksumKinds: []string{"checksum.github_artifact_attestations"}},
 	}
 	cs, err := g.dlAndVerifyChecksumFile(t.Context(), slog.New(slog.DiscardHandler), pkg, rt,
-		assetIDs{"ar2_linux_amd64.tar.gz": {cid}, "ar2_darwin_arm64.tar.gz": {"darwin"}}, cid)
+		assetIDs{"ar2_linux_amd64.tar.gz": {{id: cid, fileID: "ar2_checksums.txt"}}, "ar2_darwin_arm64.tar.gz": {{id: "darwin", fileID: "ar2_checksums.txt"}}}, cid, "ar2_checksums.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
