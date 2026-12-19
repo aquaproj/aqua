@@ -2,6 +2,7 @@ package installpackage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -91,7 +92,7 @@ func (is *Installer) dlAndExtractChecksum(ctx context.Context, logger *slog.Logg
 		return "", nil, fmt.Errorf("verify the checksum file: %w", err)
 	}
 
-	chk, err := checksum.GetChecksum(logger, assetName, string(b), pkg.PackageInfo.Checksum)
+	chk, err := checksum.GetChecksumOfVersion(logger, assetName, string(b), pkg.PackageInfo.Checksum, checksum.PackageVersion(pkg.Package))
 	if err != nil {
 		return "", nil, err //nolint:wrapcheck
 	}
@@ -242,6 +243,13 @@ func (is *Installer) getChecksumFromSource(ctx context.Context, logger *slog.Log
 	}
 	c, kinds, err := is.dlAndExtractChecksum(ctx, logger, pkg, dlAssetName)
 	if err != nil {
+		if errors.Is(err, checksum.ErrNoChecksumInJSON) {
+			// A JSON checksum file may list only some versions, typically the
+			// latest. The asset's checksum is then calculated, as it would be with
+			// no checksum file.
+			logger.Debug("the JSON checksum file doesn't list the asset for the version", "asset_name", dlAssetName)
+			return nil, nil //nolint:nilnil
+		}
 		return nil, slogerr.With(err, "asset_name", dlAssetName) //nolint:wrapcheck
 	}
 	return &checksum.Checksum{

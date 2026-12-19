@@ -1,0 +1,41 @@
+{
+  "version": "3.13.0",
+  "packages": [
+    {
+      "kind": "deb",
+      "targetTriple": "universal-apple-darwin",
+      "os": "macos",
+      "fileType": "zip",
+      "architecture": "universal",
+      "variant": "standalone",
+      "download": "3.13.0/kirocli-universal-darwin.zip",
+      "sha256": "15328b29342b07b404682ddf2b77ad174379c1a54d314083024767a8ce970450",
+      "size": 273014974,
+      "channel": "stable"
+    },
+    {
+      "kind": "deb",
+      "targetTriple": "x86_64-unknown-linux-musl",
+      "os": "linux",
+      "fileType": "zip",
+      "architecture": "x86_64",
+      "variant": "headless",
+      "download": "3.13.0/kirocli-x86_64-linux-musl.zip",
+      "sha256": "fa9a23ee6acdbf47c3dfd8b5dc52f4bea3ea0c5ad64a9518baf019ce3847f8f7",
+      "size": 146161823,
+      "channel": "stable"
+    },
+    {
+      "kind": "deb",
+      "targetTriple": "aarch64-unknown-linux-musl",
+      "os": "linux",
+      "fileType": "zip",
+      "architecture": "aarch64",
+      "variant": "headless",
+      "download": "3.13.0/kirocli-aarch64-linux-musl.zip",
+      "sha256": "cdb6f2963c436e84bac844c43d84d350d918620f1caf14a31cc3abf5a268ec6e",
+      "size": 140540991,
+      "channel": "stable"
+    }
+  ]
+}

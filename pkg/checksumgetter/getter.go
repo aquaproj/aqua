@@ -8,6 +8,7 @@ package checksumgetter
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -124,9 +125,28 @@ func (g *Getter) GetVerified(ctx context.Context, logger *slog.Logger, checksums
 	return nil
 }
 
-func (g *Getter) getPkgs(pkg *config.Package, rts []*runtime.Runtime) (map[string]*config.Package, map[string]struct{}, error) {
+// assetIDs maps the asset name of each environment to the checksum IDs it is recorded
+// under. An asset is usually one ID, but two environments can download files of the
+// same name from different URLs.
+type assetIDs map[string][]string
+
+func (a assetIDs) add(asset, id string) {
+	if slices.Contains(a[asset], id) {
+		return
+	}
+	a[asset] = append(a[asset], id)
+}
+
+// getPkgs returns the package of each environment, and the checksum IDs of each
+// environment's asset.
+//
+// The IDs are taken from each environment's own package. A checksum file read for one
+// environment lists the assets of the others too, and only their own packages say
+// where they come from: a type http package whose overrides give an OS its own URL
+// renders a different asset from another environment's package.
+func (g *Getter) getPkgs(pkg *config.Package, rts []*runtime.Runtime) (map[string]*config.Package, assetIDs, error) {
 	pkgs := make(map[string]*config.Package, len(rts))
-	assets := make(map[string]struct{}, len(rts))
+	assets := make(assetIDs, len(rts))
 	for _, rt := range rts {
 		pkgInfo := pkg.PackageInfo
 		pkgInfo = pkgInfo.Copy()
@@ -144,7 +164,11 @@ func (g *Getter) getPkgs(pkg *config.Package, rts []*runtime.Runtime) (map[strin
 		if err != nil {
 			return nil, nil, fmt.Errorf("render an asset: %w", err)
 		}
-		assets[asset] = struct{}{}
+		// An ID that can't be had is left out: updatePackageByRuntime asks for it
+		// again and reports the error with the environment's context.
+		if id, err := pkgWithEnv.ChecksumID(rt); err == nil && id != "" {
+			assets.add(asset, id)
+		}
 		pkgs[resolve.RuntimeKey(rt)] = pkgWithEnv
 	}
 	return pkgs, assets, nil
@@ -234,7 +258,7 @@ func hasChecksumSignatureVerification(chksum *registry.Checksum) bool {
 	return chksum.GetCosign() != nil || chksum.GetMinisign() != nil || chksum.GetGitHubArtifactAttestations() != nil
 }
 
-func (g *Getter) getChecksums(ctx context.Context, logger *slog.Logger, pkg *config.Package, checksumFiles map[string]struct{}, rt *runtime.Runtime, assetNames map[string]struct{}, checksumID string, releaseAssets domain.ReleaseAssets) ([]*checksum.Checksum, error) {
+func (g *Getter) getChecksums(ctx context.Context, logger *slog.Logger, pkg *config.Package, checksumFiles map[string]struct{}, rt *runtime.Runtime, assetNames assetIDs, checksumID string, releaseAssets domain.ReleaseAssets) ([]*checksum.Checksum, error) {
 	// An asset signed in its own right is downloaded and verified, and the checksum
 	// recorded is the checksum of what was verified. Neither the digest the GitHub API
 	// reports nor the asset's own bytes say anything about who built them, so a
@@ -278,7 +302,7 @@ func (g *Getter) getChecksums(ctx context.Context, logger *slog.Logger, pkg *con
 	return g.dlAndVerifyChecksumFile(ctx, logger, pkg, rt, assetNames, checksumID)
 }
 
-func (g *Getter) dlAndVerifyChecksumFile(ctx context.Context, logger *slog.Logger, pkg *config.Package, rt *runtime.Runtime, assetNames map[string]struct{}, checksumID string) ([]*checksum.Checksum, error) {
+func (g *Getter) dlAndVerifyChecksumFile(ctx context.Context, logger *slog.Logger, pkg *config.Package, rt *runtime.Runtime, assetNames assetIDs, checksumID string) ([]*checksum.Checksum, error) {
 	logger.Debug("downloading a checksum file")
 	file, _, err := g.chkDL.DownloadChecksum(ctx, logger, rt, pkg)
 	if err != nil {
@@ -314,10 +338,15 @@ func (g *Getter) dlAndVerifyChecksumFile(ctx context.Context, logger *slog.Logge
 	return cs, nil
 }
 
-func (g *Getter) getChecksumsFromChecksumFile(pkg *config.Package, assetNames map[string]struct{}, checksumID string, checksumFile string) ([]*checksum.Checksum, error) {
+func (g *Getter) getChecksumsFromChecksumFile(pkg *config.Package, assetNames assetIDs, checksumID string, checksumFile string) ([]*checksum.Checksum, error) {
 	pkgInfo := pkg.PackageInfo
-	m, s, err := checksum.ParseChecksumFile(checksumFile, pkgInfo.Checksum)
+	m, s, err := checksum.ParseChecksumFileOfVersion(checksumFile, pkgInfo.Checksum, checksum.PackageVersion(pkg.Package))
 	if err != nil {
+		if errors.Is(err, checksum.ErrNoChecksumInJSON) {
+			// updatePackageByRuntime calculates each environment's checksum from its
+			// asset instead.
+			return nil, nil
+		}
 		return nil, fmt.Errorf("parse a checksum file: %w", err)
 	}
 	if s != "" {
@@ -329,29 +358,35 @@ func (g *Getter) getChecksumsFromChecksumFile(pkg *config.Package, assetNames ma
 			},
 		}, nil
 	}
+	isJSON := checksum.IsJSON(pkgInfo.Checksum)
 	// Each asset is looked up the way installing one does, so the checksum is recorded
 	// under the asset aqua will then ask for: an asset named by a path is one entry of
 	// the file, whether the file wrote that path or only the file name.
 	arr := make([]*checksum.Checksum, 0, len(assetNames))
-	for assetName := range assetNames {
+	for assetName, ids := range assetNames {
 		chksum, ok := checksum.FindChecksum(m, assetName)
 		if !ok {
 			continue
 		}
-		checksumID, err := pkg.ChecksumIDFromAsset(assetName)
-		if err != nil {
-			return nil, fmt.Errorf("get a checksum id from asset: %w", err)
+		if isJSON {
+			// The value is whatever the expression returned, so it is checked before
+			// it is recorded.
+			if err := checksum.ValidateChecksum(chksum, pkgInfo.Checksum.GetAlgorithm()); err != nil {
+				return nil, fmt.Errorf("validate a checksum in the JSON checksum file: %w", slogerr.With(err, "asset_name", assetName))
+			}
 		}
-		arr = append(arr, &checksum.Checksum{
-			ID:        checksumID,
-			Checksum:  chksum,
-			Algorithm: pkgInfo.Checksum.GetAlgorithm(),
-		})
+		for _, id := range ids {
+			arr = append(arr, &checksum.Checksum{
+				ID:        id,
+				Checksum:  chksum,
+				Algorithm: pkgInfo.Checksum.GetAlgorithm(),
+			})
+		}
 	}
 	return arr, nil
 }
 
-func (g *Getter) updatePackageByRuntime(ctx context.Context, logger *slog.Logger, checksums *checksum.Checksums, pkg *config.Package, checksumFiles map[string]struct{}, rt *runtime.Runtime, assetNames map[string]struct{}, releaseAssets domain.ReleaseAssets) error {
+func (g *Getter) updatePackageByRuntime(ctx context.Context, logger *slog.Logger, checksums *checksum.Checksums, pkg *config.Package, checksumFiles map[string]struct{}, rt *runtime.Runtime, assetNames assetIDs, releaseAssets domain.ReleaseAssets) error {
 	checksumID, err := pkg.ChecksumID(rt)
 	if err != nil {
 		return fmt.Errorf("get a checksum id: %w", err)
@@ -366,11 +401,25 @@ func (g *Getter) updatePackageByRuntime(ctx context.Context, logger *slog.Logger
 		return err
 	}
 	for _, c := range cs {
+		if c.ID == "" {
+			continue
+		}
 		if a := checksums.Get(c.ID); a != nil {
 			continue
 		}
 		checksums.Set(c.ID, c)
 	}
+	if checksums.Get(checksumID) != nil || !checksum.IsJSON(pkg.PackageInfo.Checksum) {
+		return nil
+	}
+	// A JSON checksum file may list only some versions, typically the latest. An
+	// asset it doesn't list is hashed, as it would be with no checksum file.
+	logger.Debug("the JSON checksum file doesn't list the asset for the version")
+	c, err := g.dlAssetAndGetChecksum(ctx, logger, pkg, rt, releaseAssets)
+	if err != nil {
+		return err
+	}
+	checksums.Set(checksumID, c)
 	return nil
 }
 
