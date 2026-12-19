@@ -98,6 +98,9 @@ func lockedTarget(lf *lockfile.LockFile, cfg *aqua.Config, pkg *aqua.Package, rt
 	if pkg.Version == "" {
 		return nil, errPkgVersionIsEmpty
 	}
+	if err := aqua.ValidateVersion(pkg.Version); err != nil {
+		return nil, err //nolint:wrapcheck
+	}
 	entry := lf.Find(pkg.Name, pkg.Version, rt)
 	if entry == nil {
 		// Two different things look the same here, and the lock file tells them

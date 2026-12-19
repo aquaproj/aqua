@@ -16,6 +16,9 @@ var (
 	errInvalidChecksum       = errors.New("checksum is invalid")
 	errChecksumIsRequired    = errors.New("checksum is required")
 	errNoAsset               = errors.New("no asset is released for this version")
+	// errCargoVersionLeadingHyphen is returned when the version passed to cargo starts with '-',
+	// which cargo would read as an option.
+	errCargoVersionLeadingHyphen = errors.New("the version passed to cargo must not start with '-'")
 )
 
 var (

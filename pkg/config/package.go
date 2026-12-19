@@ -31,7 +31,7 @@ type Package struct {
 func (p *Package) ExePath(rootDir string, file *registry.File, rt *runtime.Runtime) (string, error) {
 	pkgInfo := p.PackageInfo
 	if pkgInfo.Type == "go_build" {
-		return filepath.Join(rootDir, "pkgs", pkgInfo.Type, "github.com", pkgInfo.RepoOwner, pkgInfo.RepoName, p.Package.Version, "bin", file.Name), nil
+		return p.GoBuildPath(rootDir, "bin", file.Name)
 	}
 
 	pkgPath, err := p.AbsPkgPath(rootDir, rt)
@@ -93,49 +93,50 @@ func (p *Package) RenderPath() (string, error) {
 
 // PkgPath returns the relative path where the package should be installed.
 // The path format varies by package type (GitHub, HTTP, Go, Cargo, etc.).
-func (p *Package) PkgPath(rt *runtime.Runtime) (string, error) { //nolint:cyclop
-	pkgInfo := p.PackageInfo
-	pkg := p.Package
-	assetName, err := p.RenderAsset(rt)
+//
+// The path is checked to be under the directory of the package (see CheckPathUnder):
+// the version and the asset name are joined into it, and the version comes from
+// aqua.yaml, which may not be trusted.
+func (p *Package) PkgPath(rt *runtime.Runtime) (string, error) {
+	base, pkgPath, err := p.pkgPath(rt)
 	if err != nil {
-		return "", fmt.Errorf("render the asset name: %w", err)
+		return "", err
 	}
-	if registry.OnInstanceType(pkgInfo.Type) {
-		// A package on an instance is placed under the instance it is on: the owner
-		// and the name are only unique there.
-		return filepath.Join("pkgs", pkgInfo.Type, pkgInfo.GetHost(), pkgInfo.RepoOwner, pkgInfo.RepoName, pkg.Version, assetName), nil
+	if pkgPath == "" {
+		return "", nil
 	}
-	switch pkgInfo.Type {
-	case PkgInfoTypeGitHubArchive:
-		return filepath.Join("pkgs", pkgInfo.Type, "github.com", pkgInfo.RepoOwner, pkgInfo.RepoName, pkg.Version), nil
-	case PkgInfoTypeGoBuild:
-		return filepath.Join("pkgs", pkgInfo.Type, "github.com", pkgInfo.RepoOwner, pkgInfo.RepoName, pkg.Version, "src"), nil
-	case PkgInfoTypeGoInstall:
-		p, err := p.RenderPath()
-		if err != nil {
-			return "", fmt.Errorf("render Go Module Path: %w", err)
-		}
-		return filepath.Join("pkgs", pkgInfo.Type, p, pkg.Version, "bin"), nil
-	case PkgInfoTypeCargo:
-		registry := "crates.io"
-		return filepath.Join("pkgs", pkgInfo.Type, registry, pkgInfo.Crate, strings.TrimPrefix(pkg.Version, "v")), nil
-	case PkgInfoTypeGitHubContent, PkgInfoTypeGitHubRelease:
-		if pkgInfo.RepoOwner == repoOwnerAquaproj && (pkgInfo.RepoName == pkgNameAqua || pkgInfo.RepoName == "aqua-proxy") {
-			return filepath.Join("internal", "pkgs", pkgInfo.Type, "github.com", pkgInfo.RepoOwner, pkgInfo.RepoName, pkg.Version, assetName), nil
-		}
-		return filepath.Join("pkgs", pkgInfo.Type, "github.com", pkgInfo.RepoOwner, pkgInfo.RepoName, pkg.Version, assetName), nil
-	case PkgInfoTypeHTTP:
-		uS, err := p.RenderURL(rt)
-		if err != nil {
-			return "", fmt.Errorf("render URL: %w", err)
-		}
-		u, err := url.Parse(uS)
-		if err != nil {
-			return "", fmt.Errorf("parse the URL: %w", err)
-		}
-		return filepath.Join("pkgs", pkgInfo.Type, u.Host, u.Path), nil
+	if err := CheckPathUnder(base, pkgPath); err != nil {
+		return "", slogerr.With(err, "package_version", p.Package.Version) //nolint:wrapcheck
 	}
-	return "", nil
+	return pkgPath, nil
+}
+
+// GoBuildPath returns the path of a go_build package's version directory joined with elems,
+// and checks that it is under the package's directory.
+// Both paths are absolute, under rootDir.
+func (p *Package) GoBuildPath(rootDir string, elems ...string) (string, error) {
+	base := filepath.Join(rootDir, p.goBuildBase())
+	path := filepath.Join(append([]string{base, p.Package.Version}, elems...)...)
+	if err := CheckPathUnder(base, path); err != nil {
+		return "", slogerr.With(err, "package_version", p.Package.Version) //nolint:wrapcheck
+	}
+	return path, nil
+}
+
+// CheckPathUnder checks that p is under the directory base, and isn't base itself.
+//
+// It is the last line of defence against a value such as a package version moving a
+// path out of the directory of its package: aqua.ValidateVersion rejects such values
+// before a path is built.
+func CheckPathUnder(base, p string) error {
+	rel, err := filepath.Rel(base, p)
+	if err != nil {
+		return slogerr.With(errPathOutsidePackageDir, "path", p, "base", base) //nolint:wrapcheck
+	}
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return slogerr.With(errPathOutsidePackageDir, "path", p, "base", base) //nolint:wrapcheck
+	}
+	return nil
 }
 
 // AbsPkgPath returns the absolute path where the package should be installed.
@@ -553,4 +554,64 @@ func (p *Package) applyVar(v *registry.Var) error {
 		return nil
 	}
 	return errors.New("a variable is required")
+}
+
+// pkgPath returns the directory of the package and the install path of the package,
+// which must be under the directory. The directory is built only from the registry's values.
+func (p *Package) pkgPath(rt *runtime.Runtime) (string, string, error) { //nolint:cyclop
+	pkgInfo := p.PackageInfo
+	pkg := p.Package
+	assetName, err := p.RenderAsset(rt)
+	if err != nil {
+		return "", "", fmt.Errorf("render the asset name: %w", err)
+	}
+	if registry.OnInstanceType(pkgInfo.Type) {
+		// A package on an instance is placed under the instance it is on: the owner
+		// and the name are only unique there.
+		base := filepath.Join("pkgs", pkgInfo.Type, pkgInfo.GetHost(), pkgInfo.RepoOwner, pkgInfo.RepoName)
+		return base, filepath.Join(base, pkg.Version, assetName), nil
+	}
+	switch pkgInfo.Type {
+	case PkgInfoTypeGitHubArchive:
+		base := filepath.Join("pkgs", pkgInfo.Type, "github.com", pkgInfo.RepoOwner, pkgInfo.RepoName)
+		return base, filepath.Join(base, pkg.Version), nil
+	case PkgInfoTypeGoBuild:
+		base := p.goBuildBase()
+		return base, filepath.Join(base, pkg.Version, "src"), nil
+	case PkgInfoTypeGoInstall:
+		p, err := p.RenderPath()
+		if err != nil {
+			return "", "", fmt.Errorf("render Go Module Path: %w", err)
+		}
+		base := filepath.Join("pkgs", pkgInfo.Type, p)
+		return base, filepath.Join(base, pkg.Version, "bin"), nil
+	case PkgInfoTypeCargo:
+		registry := "crates.io"
+		base := filepath.Join("pkgs", pkgInfo.Type, registry, pkgInfo.Crate)
+		return base, filepath.Join(base, strings.TrimPrefix(pkg.Version, "v")), nil
+	case PkgInfoTypeGitHubContent, PkgInfoTypeGitHubRelease:
+		base := filepath.Join("pkgs", pkgInfo.Type, "github.com", pkgInfo.RepoOwner, pkgInfo.RepoName)
+		if pkgInfo.RepoOwner == repoOwnerAquaproj && (pkgInfo.RepoName == pkgNameAqua || pkgInfo.RepoName == "aqua-proxy") {
+			base = filepath.Join("internal", base)
+		}
+		return base, filepath.Join(base, pkg.Version, assetName), nil
+	case PkgInfoTypeHTTP:
+		uS, err := p.RenderURL(rt)
+		if err != nil {
+			return "", "", fmt.Errorf("render URL: %w", err)
+		}
+		u, err := url.Parse(uS)
+		if err != nil {
+			return "", "", fmt.Errorf("parse the URL: %w", err)
+		}
+		base := filepath.Join("pkgs", pkgInfo.Type, u.Host)
+		return base, filepath.Join(base, u.Path), nil
+	}
+	return "", "", nil
+}
+
+// goBuildBase returns the directory of a go_build package, relative to the root directory.
+func (p *Package) goBuildBase() string {
+	pkgInfo := p.PackageInfo
+	return filepath.Join("pkgs", pkgInfo.Type, "github.com", pkgInfo.RepoOwner, pkgInfo.RepoName)
 }
