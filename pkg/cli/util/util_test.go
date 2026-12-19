@@ -1,10 +1,13 @@
 package util_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
+	"github.com/adrg/xdg"
 	"github.com/aquaproj/aqua/v2/pkg/cli/cliargs"
 	"github.com/aquaproj/aqua/v2/pkg/cli/util"
 	"github.com/aquaproj/aqua/v2/pkg/config"
@@ -52,23 +55,36 @@ type result struct {
 	EnforceRequireChecksum bool
 }
 
-const allSettings = `checksum:
+// allSettings returns a settings file that sets every setting.
+func allSettings() string {
+	return fmt.Sprintf(`checksum:
   enabled: true
   require: true
   enforce: true
   enforce_require: true
 lazy_install: false
 policy:
-  config: /home/foo/policy.yaml
+  config: %s
 tracking: false
 progress_bar: true
 log:
   level: debug
   color: never
 max_parallelism: 10
-global_config: /home/foo/aqua-global.yaml
-root_dir: /home/foo/.aqua
-`
+global_config: %s
+root_dir: %s
+`, absPath("/home/foo/policy.yaml"), absPath("/home/foo/aqua-global.yaml"), absPath("/home/foo/.aqua"))
+}
+
+// absPath converts a slash-separated path starting with "/" to an absolute path
+// of the host OS. On Windows a path without a drive letter isn't absolute, and
+// SetParam would join it to the current directory.
+func absPath(p string) string {
+	if runtime.GOOS == "windows" {
+		return `C:` + filepath.FromSlash(p)
+	}
+	return p
+}
 
 // TestSetParam runs sequentially because it sets environment variables with
 // t.Setenv, which forbids t.Parallel.
@@ -93,13 +109,13 @@ func TestSetParam(t *testing.T) { //nolint:funlen,paralleltest
 		},
 		{
 			name:     "the settings file",
-			settings: allSettings,
+			settings: allSettings(),
 			exp: &result{
 				LogLevel:               "debug",
-				RootDir:                "/home/foo/.aqua",
+				RootDir:                absPath("/home/foo/.aqua"),
 				MaxParallelism:         10,
-				GlobalConfigFilePaths:  []string{"/home/foo/aqua-global.yaml"},
-				PolicyConfigFilePaths:  []string{"/home/foo/policy.yaml"},
+				GlobalConfigFilePaths:  []string{absPath("/home/foo/aqua-global.yaml")},
+				PolicyConfigFilePaths:  []string{absPath("/home/foo/policy.yaml")},
 				ProgressBar:            true,
 				DisableLazyInstall:     true,
 				DisableTracking:        true,
@@ -111,31 +127,31 @@ func TestSetParam(t *testing.T) { //nolint:funlen,paralleltest
 		},
 		{
 			name:     "the environment variables beat the settings file",
-			settings: allSettings,
+			settings: allSettings(),
 			env: map[string]string{
 				"AQUA_CHECKSUM":                 "false",
 				"AQUA_DISABLE_LAZY_INSTALL":     "false",
 				"AQUA_DISABLE_TRACKING":         "false",
 				"AQUA_ENFORCE_CHECKSUM":         "false",
 				"AQUA_ENFORCE_REQUIRE_CHECKSUM": "false",
-				"AQUA_GLOBAL_CONFIG":            "/home/bar/aqua-global.yaml",
+				"AQUA_GLOBAL_CONFIG":            absPath("/home/bar/aqua-global.yaml"),
 				"AQUA_KEYRING_ENABLED":          "false",
 				"AQUA_LOG_LEVEL":                "warn",
 				"AQUA_MAX_PARALLELISM":          "20",
-				"AQUA_POLICY_CONFIG":            "/home/bar/policy.yaml",
+				"AQUA_POLICY_CONFIG":            absPath("/home/bar/policy.yaml"),
 				"AQUA_PROGRESS_BAR":             "false",
 				"AQUA_REQUIRE_CHECKSUM":         "false",
-				"AQUA_ROOT_DIR":                 "/home/bar/.aqua",
+				"AQUA_ROOT_DIR":                 absPath("/home/bar/.aqua"),
 			},
 			// AQUA_LOG_LEVEL reaches SetParam through the flag --log-level,
 			// which urfave/cli fills from the environment variable.
 			args: &cliargs.GlobalArgs{LogLevel: "warn"},
 			exp: &result{
 				LogLevel:              "warn",
-				RootDir:               "/home/bar/.aqua",
+				RootDir:               absPath("/home/bar/.aqua"),
 				MaxParallelism:        20,
-				GlobalConfigFilePaths: []string{"/home/bar/aqua-global.yaml"},
-				PolicyConfigFilePaths: []string{"/home/bar/policy.yaml"},
+				GlobalConfigFilePaths: []string{absPath("/home/bar/aqua-global.yaml")},
+				PolicyConfigFilePaths: []string{absPath("/home/bar/policy.yaml")},
 			},
 		},
 		{
@@ -195,13 +211,27 @@ func TestSetParam(t *testing.T) { //nolint:funlen,paralleltest
 func setupEnv(t *testing.T, env map[string]string, settings string, noFile bool) string {
 	t.Helper()
 	home := t.TempDir()
+	if runtime.GOOS == "windows" {
+		// On Windows the paths of the settings file and the root directory come
+		// from adrg/xdg, which reads XDG_CONFIG_HOME and XDG_DATA_HOME only when
+		// the package is initialized or reloaded, and otherwise points at the
+		// real %LOCALAPPDATA%. Register the reload before t.Setenv: cleanups run
+		// last-in first-out, so it runs after the environment is restored.
+		t.Cleanup(xdg.Reload)
+	}
 	for _, envName := range aquaEnvs {
 		t.Setenv(envName, "")
 	}
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	if runtime.GOOS == "windows" {
+		t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
+	}
 	for k, v := range env {
 		t.Setenv(k, v)
+	}
+	if runtime.GOOS == "windows" {
+		xdg.Reload()
 	}
 	if noFile {
 		return home

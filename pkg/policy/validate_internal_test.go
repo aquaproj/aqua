@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/aquaproj/aqua/v2/pkg/config"
@@ -169,6 +170,9 @@ func TestValidatorImpl_Validate_updated(t *testing.T) {
 func TestValidatorImpl_Validate_unreadable(t *testing.T) {
 	t.Parallel()
 
+	if runtime.GOOS == "windows" {
+		t.Skip("os.Chmod can't make a directory unsearchable on Windows: it only toggles the read-only attribute")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses directory permissions")
 	}

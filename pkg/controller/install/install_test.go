@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
+	"strings"
 	"testing"
 
 	"github.com/aquaproj/aqua/v2/pkg/checksum"
@@ -230,9 +232,14 @@ packages:
 			t.Parallel()
 			ctx := t.Context()
 			home := t.TempDir()
-			testutil.WriteFiles(t, home, d.files, d.dirs...)
+			files, links, wantLinks := d.files, d.links, d.wantLinks
+			if goruntime.GOOS == "windows" {
+				d.rt, files, wantLinks = toWindows(files, wantLinks)
+				links = nil
+			}
+			testutil.WriteFiles(t, home, files, d.dirs...)
 			linker := link.New()
-			for src, dest := range d.links {
+			for src, dest := range links {
 				if err := linker.Symlink(dest, filepath.Join(home, filepath.FromSlash(src))); err != nil {
 					t.Fatal(err)
 				}
@@ -252,10 +259,32 @@ packages:
 			policyReader := policy.NewReader(&policy.MockValidator{}, policyFinder, policy.NewConfigReader())
 			ctrl := install.New(d.param, finder.NewConfigFinder(), reader.New(d.param), registry.New(d.param, registryDownloader, d.rt, &cosign.MockVerifier{}, &slsa.MockVerifier{}), pkgInstaller, d.rt, policyReader)
 			err := ctrl.Install(ctx, logger, d.param)
-			checkLinks(t, home, d.wantLinks)
+			checkLinks(t, home, wantLinks)
 			checkErr(t, err, d.isErr, d.errIs)
 		})
 	}
+}
+
+// toWindows converts a test case for Linux to Windows. On Windows aqua links a
+// command with a hard link bin/<command>.exe to aqua-proxy.exe whatever the
+// runtime it is given, so the case runs with the Windows runtime, whose asset
+// of aqua-proxy and file names of github_content packages differ: aqua appends
+// .sh to the latter. The symbolic links for Linux aren't needed.
+func toWindows(files map[string]string, wantLinks []string) (*runtime.Runtime, map[string]string, []string) {
+	r := strings.NewReplacer(
+		"aqua-proxy_linux_amd64.tar.gz/aqua-proxy", "aqua-proxy_windows_amd64.tar.gz/aqua-proxy.exe",
+		"/aqua-installer/aqua-installer", "/aqua-installer/aqua-installer.sh",
+		"/foo/foo", "/foo/foo.sh",
+	)
+	winFiles := make(map[string]string, len(files))
+	for k, v := range files {
+		winFiles[r.Replace(k)] = v
+	}
+	winLinks := make([]string, len(wantLinks))
+	for i, p := range wantLinks {
+		winLinks[i] = p + ".exe"
+	}
+	return &runtime.Runtime{GOOS: "windows", GOARCH: "amd64"}, winFiles, winLinks
 }
 
 // checkLinks checks that the links exist. The paths are relative to the home directory.
