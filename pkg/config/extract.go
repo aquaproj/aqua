@@ -16,6 +16,8 @@ var (
 	errRegistryNotFound = errors.New("registry isn't found")
 	// errPkgNotFound is returned when a package is not found in any registry
 	errPkgNotFound = errors.New("package isn't found in the registry")
+	// errPathOutsidePackageDir is returned when a path of a package isn't under the package's directory
+	errPathOutsidePackageDir = errors.New("the path is outside the package's directory")
 )
 
 // ListPackagesNotOverride extracts packages from configuration without applying version overrides.
@@ -41,6 +43,11 @@ func ListPackagesNotOverride(logger *slog.Logger, cfg *aqua.Config, registries m
 			"package_version", pkg.Version,
 			"registry", pkg.Registry,
 		)
+		if err := aqua.ValidateVersion(pkg.Version); err != nil {
+			slogerr.WithError(logger, err).Error("ignore a package because the package version is invalid")
+			failed = true
+			continue
+		}
 		if registry, ok := cfg.Registries[pkg.Registry]; ok {
 			if registry.Ref != "" {
 				logger = logger.With("registry_ref", registry.Ref)
@@ -91,6 +98,11 @@ func ListPackages(logger *slog.Logger, cfg *aqua.Config, rt *runtime.Runtime, re
 			"package_version", pkg.Version,
 			"registry", pkg.Registry,
 		)
+		if err := aqua.ValidateVersion(pkg.Version); err != nil {
+			slogerr.WithError(logger, err).Error("ignore a package because the package version is invalid")
+			failed = true
+			continue
+		}
 		p, err := listPackage(logger, cfg, rt, registries, pkg, m, env)
 		if err != nil {
 			slogerr.WithError(logger, err).Error("ignore a package because aqua can't resolve the package config")

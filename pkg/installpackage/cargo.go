@@ -70,6 +70,12 @@ func (is *Installer) downloadCargo(ctx context.Context, logger *slog.Logger, pkg
 	logger.Info("Installing a crate")
 	crate := pkg.PackageInfo.Crate
 	version := strings.TrimPrefix(strings.TrimPrefix(pkg.Package.Version, pkg.PackageInfo.VersionPrefix), "v")
+	// The version is passed to cargo as the value of --version.
+	// aqua.ValidateVersion rejects a leading '-' in the version as written,
+	// but not one that appears once the prefix and "v" are removed.
+	if strings.HasPrefix(version, "-") {
+		return slogerr.With(errCargoVersionLeadingHyphen, "cargo_version", version) //nolint:wrapcheck
+	}
 	if err := is.cargoPackageInstaller.Install(ctx, logger, crate, version, root, cargoOpts); err != nil {
 		return fmt.Errorf("cargo install: %w", err)
 	}

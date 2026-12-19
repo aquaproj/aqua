@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/aquaproj/aqua/v2/pkg/config"
@@ -53,7 +54,7 @@ func rewrite(dir string, r *which.FindResult) *which.FindResult {
 	return r
 }
 
-func Test_controller_Which(t *testing.T) { //nolint:funlen
+func Test_controller_Which(t *testing.T) { //nolint:funlen,maintidx
 	t.Parallel()
 	data := []struct {
 		name    string
@@ -64,8 +65,40 @@ func Test_controller_Which(t *testing.T) { //nolint:funlen
 		exeName string
 		rt      *runtime.Runtime
 		isErr   bool
+		errMsg  string
 		exp     *which.FindResult
 	}{
+		{
+			name: "invalid version",
+			rt: &runtime.Runtime{
+				GOOS:   osLinux,
+				GOARCH: archAmd64,
+			},
+			param: &config.Param{
+				CWD:            pathHomeFooWorkspace,
+				ConfigFilePath: "aqua.yaml",
+				RootDir:        pathHomeFooLocalShare,
+				MaxParallelism: 5,
+			},
+			exeName: pkgNameAquaInstaller,
+			files: map[string]string{
+				pathHomeFooWorkspaceAquaYaml: `registries:
+- type: local
+  name: standard
+  path: registry.yaml
+packages:
+- name: aquaproj/aqua-installer@../../../../../../../../tmp/x
+`,
+				pathHomeFooWorkspaceRegistryYaml: `packages:
+- type: github_content
+  repo_owner: aquaproj
+  repo_name: aqua-installer
+  path: aqua-installer
+`,
+			},
+			isErr:  true,
+			errMsg: "the package version must not contain '..'",
+		},
 		{
 			name: "normal",
 			rt: &runtime.Runtime{
@@ -290,6 +323,7 @@ packages:
 			which, err := ctrl.Which(ctx, logger, d.param, d.exeName)
 			if err != nil {
 				if d.isErr {
+					checkErrMsg(t, err, d.errMsg)
 					return
 				}
 				t.Fatal(err)
@@ -301,5 +335,13 @@ packages:
 				t.Fatal(diff)
 			}
 		})
+	}
+}
+
+// checkErrMsg checks that err contains msg, if msg isn't empty.
+func checkErrMsg(t *testing.T, err error, msg string) {
+	t.Helper()
+	if msg != "" && !strings.Contains(err.Error(), msg) {
+		t.Fatalf("the error %q doesn't contain %q", err, msg)
 	}
 }
