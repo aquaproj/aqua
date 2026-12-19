@@ -491,7 +491,7 @@ func renderFiles(pkg *config.Package, info *registry.PackageInfo, rt *runtime.Ru
 		}
 		files = append(files, &lockfile.File{
 			Name: f.Name,
-			Src:  strings.TrimPrefix(exePath, pkgPath+string(filepath.Separator)),
+			Src:  filepath.ToSlash(strings.TrimPrefix(exePath, pkgPath+string(filepath.Separator))),
 		})
 	}
 	return files, nil
