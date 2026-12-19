@@ -344,6 +344,13 @@ func (c *Controller) findExecFileFromFile(logger *slog.Logger, exeName string, p
 	if m == matchNone {
 		return nil, false, nil
 	}
+	// The version comes from aqua.yaml, which may not be trusted, and is joined
+	// into the path of the command to run.
+	if err := aqua.ValidateVersion(pkg.Version); err != nil {
+		return nil, false, slogerr.With(err, //nolint:wrapcheck
+			"package_name", pkg.Name,
+			"package_version", pkg.Version)
+	}
 	findResult := &FindResult{
 		Package: &config.Package{
 			Package:     pkg,
