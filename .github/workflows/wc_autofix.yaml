@@ -12,7 +12,7 @@ jobs:
       contents: read
       id-token: write
     with:
-      aqua_version: v2.66.2
+      aqua_version: v2.66.3
     secrets:
       TAKUMI_GUARD_BOT_ID: ${{secrets.TAKUMI_GUARD_BOT_ID}}
 
