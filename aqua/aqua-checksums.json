@@ -81,33 +81,33 @@
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.3/cmdx_darwin_amd64.tar.gz",
-      "checksum": "F5F05FF5DFA6702EDDE54A9A8B9B42E73E7845DA74CF749305F4884C3253F001",
+      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.4/cmdx_darwin_amd64.tar.gz",
+      "checksum": "7922A16F6C1ACFF75440EA544FDBE1CF922F1E5523EDD26338BD03BCF4CE0CFB",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.3/cmdx_darwin_arm64.tar.gz",
-      "checksum": "CF3AF89361679CE703D85F58631D91A5D7B5C2C295A6D655AAD05B103BA711CD",
+      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.4/cmdx_darwin_arm64.tar.gz",
+      "checksum": "A57BA7289BEDF8DAB29DF6216DEA1BF7D988AC38CD3B3B0F4F22340FC9CB53F3",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.3/cmdx_linux_amd64.tar.gz",
-      "checksum": "46CC5A6BDCE4F29A67DDD2E6E3D86FEB48C04B8AE7203000ADDAB23A00B33791",
+      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.4/cmdx_linux_amd64.tar.gz",
+      "checksum": "24FFA2DEDABF890C6ED288DFB1B5F8E61FCD398F5247AF01CA4F36B7BD2D9CC2",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.3/cmdx_linux_arm64.tar.gz",
-      "checksum": "0D493091427FE0F31E597715DB3CE85FACE12DA773F2367983A48A4A35D7023F",
+      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.4/cmdx_linux_arm64.tar.gz",
+      "checksum": "EABB0E880BCA5C14F312C84D55E1A03FE4E61F27903BC2E5431F083133C77EF4",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.3/cmdx_windows_amd64.zip",
-      "checksum": "F9DB129896D519DC4D2A5E543161CEED2AFD5A96524CF2A3C9B98A3D6F6C3EDC",
+      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.4/cmdx_windows_amd64.zip",
+      "checksum": "D8DFF1F6C34FC6D18CD91D1AABE70B4C68386A7A4D03CAA23DEC9191B102B9E6",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.3/cmdx_windows_arm64.zip",
-      "checksum": "A03861C4EA9B5A24B362E765AE5F11D53BB63A712CE9A1E12E3189990B1D708D",
+      "id": "github_release/github.com/suzuki-shunsuke/cmdx/v2.0.4/cmdx_windows_arm64.zip",
+      "checksum": "0737DB088E74E6D7585070F5E107A50CEBC66BFB990351509673057DDF1D736E",
       "algorithm": "sha256"
     },
     {
