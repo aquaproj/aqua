@@ -1,6 +1,7 @@
 package aqua_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/aquaproj/aqua/v2/pkg/config/aqua"
@@ -120,6 +121,60 @@ func TestRegistry_FilePath_outside(t *testing.T) { //nolint:funlen
 			t.Parallel()
 			d.registry.Type = aqua.RegistryTypeGitHubContent
 			p, err := d.registry.FilePath("/root/.aqua", "aqua.yaml")
+			if d.isErr {
+				if err == nil {
+					t.Fatalf("error must be returned: %s", p)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p != d.exp {
+				t.Fatalf("wanted %s, got %s", d.exp, p)
+			}
+		})
+	}
+}
+
+func TestRegistry_CommitFilePath_outside(t *testing.T) {
+	t.Parallel()
+	// CommitFilePath checks only the commit, which comes from the lock file. The other
+	// fields come from aqua.yaml, so it must reject a path outside the registry's directory
+	// by itself too.
+	commit := strings.Repeat("a", 40)
+	data := []struct {
+		title    string
+		registry *aqua.Registry
+		exp      string
+		isErr    bool
+	}{
+		{
+			title:    "normal",
+			registry: &aqua.Registry{RepoOwner: "aquaproj", RepoName: "aqua-registry", Ref: "v4.606.0", Path: "./registry.yaml"},
+			exp:      "/root/.aqua/registries/github_content_commit/github.com/aquaproj/aqua-registry/" + commit + "/registry.yaml",
+		},
+		{
+			title:    "path traversal",
+			registry: &aqua.Registry{RepoOwner: "attacker", RepoName: "evil", Ref: "v1.0.0", Path: "x?q/../../../../../../../outside"},
+			isErr:    true,
+		},
+		{
+			title:    "into another repository",
+			registry: &aqua.Registry{RepoOwner: "attacker", RepoName: "evil", Ref: "v1.0.0", Path: "../../../aquaproj/aqua-registry/" + commit + "/registry.yaml"},
+			isErr:    true,
+		},
+		{
+			title:    "slash in repo_owner",
+			registry: &aqua.Registry{RepoOwner: "aquaproj/aqua-registry", RepoName: commit, Ref: "x", Path: "registry.yaml"},
+			isErr:    true,
+		},
+	}
+	for _, d := range data {
+		t.Run(d.title, func(t *testing.T) {
+			t.Parallel()
+			d.registry.Type = aqua.RegistryTypeGitHubContent
+			p, err := d.registry.CommitFilePath("/root/.aqua", commit)
 			if d.isErr {
 				if err == nil {
 					t.Fatalf("error must be returned: %s", p)

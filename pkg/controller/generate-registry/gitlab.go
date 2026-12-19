@@ -71,8 +71,8 @@ func (c *Controller) getGitLabPackageInfo(ctx context.Context, logger *slog.Logg
 // definition with version_overrides, the same as for a GitHub repository.
 func (c *Controller) gitLabVersions(ctx context.Context, logger *slog.Logger, pkgInfo *registry.PackageInfo, pkgName, project, version string, limit int, cfg *Config) []string {
 	if limit != 1 && version == "" {
-		return c.versionOverrides(logger, pkgName, pkgInfo,
-			c.gitLabReleases(ctx, logger, project, limit, cfg))
+		return c.versionOverrides(logger, pkgName, pkgInfo, //nolint:contextcheck // the asset names are read with archives.Identify, which reads no stream without one
+			c.gitLabReleases(ctx, logger, project, limit, cfg), cfg)
 	}
 
 	release, err := c.gitlab.GetRelease(ctx, gitLabHost, project, version)
@@ -84,14 +84,14 @@ func (c *Controller) gitLabVersions(ctx context.Context, logger *slog.Logger, pk
 
 	assetNames := make([]string, 0, len(release.Assets))
 	for _, assetName := range release.Assets {
-		if excludeAsset(logger, assetName, cfg) {
+		if excludeAsset(logger, release.TagName, assetName, cfg) {
 			continue
 		}
 		assetNames = append(assetNames, assetName)
 	}
 	logger.Debug("got assets", "num_of_assets", len(assetNames))
 
-	c.patchRelease(logger, pkgInfo, pkgName, release.TagName, assetNames)
+	c.patchRelease(logger, cfg, pkgInfo, pkgName, release.TagName, assetNames) //nolint:contextcheck // the asset names are read with archives.Identify, which reads no stream without one
 	return []string{release.TagName}
 }
 
@@ -140,7 +140,7 @@ func gitLabRelease(logger *slog.Logger, listed *forge.Release, cfg *Config) *Rel
 		VersionPrefix: prefix,
 	}
 	for _, assetName := range listed.Assets {
-		if excludeAsset(logger, assetName, cfg) {
+		if excludeAsset(logger, listed.TagName, assetName, cfg) {
 			continue
 		}
 		release.assets = append(release.assets, assetName)
