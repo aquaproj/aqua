@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 
 	"github.com/aquaproj/aqua/v2/pkg/osexec"
 	"github.com/aquaproj/aqua/v2/pkg/osfile"
@@ -182,27 +185,273 @@ const maxSymlinkHops = 255
 // symlinks (e.g. macOS /var -> /private/var), which would otherwise make every
 // entry look like an escape.
 func (h *handler) escapesDest(p string) bool {
-	dest, err := filepath.EvalSymlinks(h.dest)
-	if err != nil {
-		dest = filepath.Clean(h.dest)
-	}
-	resolved, ok := h.resolveSymlinks(p, 0)
-	if !ok {
-		// A symlink cycle or an unreadable link: treat as unsafe.
-		return true
-	}
-	resolved = filepath.Clean(resolved)
-	if resolved == dest {
-		return false
-	}
-	return !strings.HasPrefix(resolved, dest+string(filepath.Separator))
+	return h.escapesDestOn(p, runtime.GOOS == "windows")
 }
 
-// resolveSymlinks resolves the symlinks in path, following even a dangling
-// symlink whose final target does not exist yet (which filepath.EvalSymlinks
-// refuses to do). Components that do not exist and are not symlinks are kept
-// literally. It returns false if a symlink cycle or an unreadable link is hit.
-func (h *handler) resolveSymlinks(p string, hops int) (string, bool) {
+// escapesDestOn is escapesDest for the given OS family, so that tests can run
+// the Windows checks on any OS.
+//
+// On Unix, the path is resolved the way the kernel does (resolveSymlinks).
+// Windows resolves a path differently: it cleans the path as text before
+// following symlinks, and cleans a link target together with the rest of the
+// path, so a ".." after a symlink cancels the symlink instead of stepping up
+// from where it leads. The unit tests do not run on Windows in CI, so on
+// Windows the path is checked three ways -- as on Unix, the way Windows
+// resolves it, and the way aqua checked it before (resolveSymlinksLexical) --
+// and it escapes if any of them says so.
+func (h *handler) escapesDestOn(p string, windows bool) bool {
+	if strings.ContainsRune(p, 0) {
+		// No OS accepts NUL in a path: Go refuses to pass it to a system call,
+		// so nothing is written through p, and creating it fails with a
+		// warning as it did before. filepath.Abs fails on such a path on
+		// Windows, so this is decided before any of the checks below.
+		return false
+	}
+	absDest, err := absPath(h.dest, windows)
+	if err != nil {
+		return true
+	}
+	p, err = absPath(p, windows)
+	if err != nil {
+		return true
+	}
+	dest, err := filepath.EvalSymlinks(absDest)
+	if err != nil {
+		dest = absDest
+	}
+	if resolved, ok := resolveSymlinks(p, false); !ok || !within(dest, resolved) {
+		return true
+	}
+	return windows && h.escapesDestWindows(p, dest)
+}
+
+// escapesDestWindows runs the checks escapesDestOn adds on Windows: the way
+// Windows resolves p, and the way aqua checked it before.
+func (h *handler) escapesDestWindows(p, dest string) bool {
+	if resolved, ok := resolveSymlinks(p, true); !ok || !within(dest, resolved) {
+		return true
+	}
+	resolved, ok := h.resolveSymlinksLexical(p, 0)
+	return !ok || !within(dest, resolved)
+}
+
+// absPath returns p as an absolute path, resolving a relative p from the
+// working directory the way the OS does. On Windows that is the working
+// directory as a string (filepath.Abs, which uses GetFullPathName). On Unix the
+// kernel resolves ".." from the directory itself, so the working directory's
+// symlinks are resolved first: filepath.Abs would join p to os.Getwd, which may
+// return $PWD with symlinks in it, and cleaning a leading ".." against it as
+// text would point at another directory than the kernel's.
+func absPath(p string, windows bool) (string, error) {
+	if windows {
+		return filepath.Abs(p) //nolint:wrapcheck
+	}
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p), nil
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("get the working directory: %w", err)
+	}
+	wd, err = filepath.EvalSymlinks(wd)
+	if err != nil {
+		return "", fmt.Errorf("resolve the working directory: %w", err)
+	}
+	return filepath.Join(wd, p), nil
+}
+
+// resolveSymlinks resolves the symlinks in the absolute path p, even when p's
+// final target does not exist yet (which filepath.EvalSymlinks refuses to do).
+// It walks p one component at a time, keeping a resolved prefix that holds no
+// symlinks. Components that do not exist are kept literally. It returns false if
+// more than maxSymlinkHops symlinks are followed (a cycle), a link cannot be
+// read, or a link target's starting point is not known.
+//
+// By default it resolves p the way the Unix kernel does: a symlink's target is
+// spliced in front of the remaining components and resolved from the directory
+// the symlink really lives in, and a ".." always steps up from the resolved
+// prefix. Joining a link target and cleaning it as text instead would cancel
+// "s/.." before following the symlink s, which the kernel does not do.
+//
+// With windowsClean it resolves p the way Windows does instead: a link target
+// is joined with the resolved prefix and the remaining components and the whole
+// is cleaned as text before the walk goes on, as os.Root models it on Windows.
+func resolveSymlinks(p string, windowsClean bool) (string, bool) {
+	// Fast path: a fully existing path resolves cleanly. Not for windowsClean:
+	// filepath.EvalSymlinks steps ".." up from where a symlink leads even on
+	// Windows, so an existing path would skip the Windows resolution.
+	if !windowsClean {
+		if resolved, err := filepath.EvalSymlinks(p); err == nil {
+			return resolved, true
+		}
+	}
+	resolved, rest := splitRoot(p)
+	hops := 0
+	for len(rest) > 0 {
+		c := rest[0]
+		rest = rest[1:]
+		switch c {
+		case ".":
+			continue
+		case "..":
+			resolved = filepath.Dir(resolved)
+			continue
+		}
+		next := filepath.Join(resolved, c)
+		target, isLink, err := readSymlink(next)
+		if err != nil {
+			return "", false
+		}
+		if !isLink {
+			// next is a directory, a file, or does not exist: keep it literally.
+			resolved = next
+			continue
+		}
+		hops++
+		if hops > maxSymlinkHops {
+			return "", false
+		}
+		var ok bool
+		resolved, rest, ok = followLink(resolved, target, rest, windowsClean)
+		if !ok {
+			return "", false
+		}
+	}
+	return normalizeExisting(resolved), true
+}
+
+// readSymlink returns the target of p if p is a symlink. It returns false
+// without an error if p is not a symlink, does not exist, or has a name that is
+// not a valid file name, in which case the walk keeps p literally.
+func readSymlink(p string) (string, bool, error) {
+	fi, err := os.Lstat(p)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || invalidName(p, err) {
+		// p does not exist, a component before it is not a directory, or p's
+		// name is not a valid file name: the OS cannot follow p either.
+		return "", false, nil
+	}
+	if err != nil {
+		// Any other error (e.g. ENAMETOOLONG once the resolved path outgrows
+		// PATH_MAX, which the kernel walking one directory at a time does not
+		// hit) leaves it unknown whether p is a symlink.
+		return "", false, fmt.Errorf("get a file's information: %w", err)
+	}
+	if fi.Mode()&os.ModeSymlink == 0 {
+		return "", false, nil
+	}
+	target, err := os.Readlink(p)
+	if err != nil {
+		return "", false, fmt.Errorf("read a symlink: %w", err)
+	}
+	return target, true, nil
+}
+
+// errWindowsInvalidName is ERROR_INVALID_NAME, returned on Windows for a
+// name with a character a file name cannot have (e.g. "?" or "*").
+const errWindowsInvalidName = syscall.Errno(123)
+
+// invalidName reports whether err from stat'ing p says p's name is not a valid
+// file name. The OS can then neither create nor follow it, so nothing is
+// written through it, and the walk may keep it literally like a component that
+// does not exist. Extraction then fails to create the entry with a warning, as
+// it did before.
+//
+// ENAMETOOLONG says so only when p as a whole is shorter than PATH_MAX: p holds
+// no symlinks, so the error then comes from a component longer than the file
+// system's NAME_MAX. Otherwise it may come from the length of p alone, which
+// the walk builds by expanding symlinks while the kernel follows them one at a
+// time, so the kernel may still follow p. A name's length in bytes does not
+// tell either: APFS accepts names up to 255 characters, not bytes.
+func invalidName(p string, err error) bool {
+	if errors.Is(err, syscall.ENAMETOOLONG) {
+		return len(p) < pathMax()
+	}
+	return runtime.GOOS == "windows" && errors.Is(err, errWindowsInvalidName)
+}
+
+// pathMax returns the length of the longest path the OS accepts, erring on the
+// short side for an OS not listed.
+func pathMax() int {
+	if runtime.GOOS == "linux" {
+		return 4096 //nolint:mnd
+	}
+	return 1024 //nolint:mnd
+}
+
+// followLink continues resolveSymlinks' walk through a symlink whose target is
+// target, found in the resolved directory with the components rest left to
+// walk. It returns the new resolved prefix and the components left, or false if
+// target's starting point is not known.
+func followLink(resolved, target string, rest []string, windowsClean bool) (string, []string, bool) {
+	switch {
+	case !filepath.IsAbs(target) && filepath.VolumeName(target) != "":
+		// A drive-relative target such as "C:x" (Windows) resolves against that
+		// drive's working directory, which is not known here.
+		return "", nil, false
+	case !filepath.IsAbs(target) && target != "" && os.IsPathSeparator(target[0]):
+		// A target rooted without a volume such as `\x` (Windows): which volume
+		// it starts from is not certain.
+		return "", nil, false
+	case windowsClean:
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(resolved, target)
+		}
+		root, parts := splitRoot(filepath.Join(append([]string{target}, rest...)...))
+		return root, parts, true
+	case filepath.IsAbs(target):
+		root, parts := splitRoot(target)
+		return root, append(parts, rest...), true
+	default:
+		return resolved, append(splitPath(target), rest...), true
+	}
+}
+
+// normalizeExisting rewrites the longest existing prefix of p, which holds no
+// symlinks, with filepath.EvalSymlinks and re-attaches the rest. The prefix
+// resolves to itself, but EvalSymlinks also normalizes how it is spelled (on
+// Windows the case, short 8.3 names and the drive letter), so the result
+// compares equal to the extraction directory, which is resolved the same way.
+func normalizeExisting(p string) string {
+	q := p
+	var rest []string
+	for {
+		if resolved, err := filepath.EvalSymlinks(q); err == nil {
+			return filepath.Join(append([]string{resolved}, rest...)...)
+		}
+		parent := filepath.Dir(q)
+		if parent == q {
+			return p
+		}
+		rest = append([]string{filepath.Base(q)}, rest...)
+		q = parent
+	}
+}
+
+// splitRoot splits p into its root (the volume and the leading separator, or
+// "" for a relative path) and the remaining components.
+func splitRoot(p string) (string, []string) {
+	vol := filepath.VolumeName(p)
+	rest := p[len(vol):]
+	root := vol
+	if rest != "" && os.IsPathSeparator(rest[0]) {
+		root += string(filepath.Separator)
+	}
+	return root, splitPath(rest)
+}
+
+// splitPath splits p into its non-empty components. "/" separates them on
+// every OS, as it does on Windows besides the backslash.
+func splitPath(p string) []string {
+	return strings.FieldsFunc(p, func(r rune) bool {
+		return r == '/' || r == filepath.Separator
+	})
+}
+
+// resolveSymlinksLexical is how aqua resolved a path before resolveSymlinks: it
+// joins a dangling symlink's target to the symlink's lexical parent and cleans
+// it as text. It is kept as one of the checks on Windows (see escapesDestOn).
+// It returns false if a symlink cycle or an unreadable link is hit.
+func (h *handler) resolveSymlinksLexical(p string, hops int) (string, bool) {
 	if hops > maxSymlinkHops {
 		return "", false
 	}
@@ -220,7 +469,7 @@ func (h *handler) resolveSymlinks(p string, hops int) (string, bool) {
 		if !filepath.IsAbs(target) {
 			target = filepath.Join(filepath.Dir(p), target)
 		}
-		return h.resolveSymlinks(target, hops+1)
+		return h.resolveSymlinksLexical(target, hops+1)
 	}
 	// p does not exist and is not a symlink. Resolve its parent so an escaping
 	// symlink in an ancestor is still followed, then re-attach the base name.
@@ -228,7 +477,7 @@ func (h *handler) resolveSymlinks(p string, hops int) (string, bool) {
 	if parent == p {
 		return p, true
 	}
-	resolvedParent, ok := h.resolveSymlinks(parent, hops)
+	resolvedParent, ok := h.resolveSymlinksLexical(parent, hops)
 	if !ok {
 		return "", false
 	}

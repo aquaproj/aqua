@@ -111,6 +111,11 @@ func (c *Controller) updateRegistry(ctx context.Context, logger *slog.Logger, ch
 	if chksum != nil {
 		return nil
 	}
+	// Validate the registry before downloading it.
+	// A registry without the name isn't validated when the registries are installed.
+	if err := rgst.Validate(); err != nil {
+		return fmt.Errorf("validate the registry: %w", err)
+	}
 	ghContentFile, err := c.registryDownloader.DownloadGitHubContentFile(ctx, logger, &domain.GitHubContentFileParam{
 		RepoOwner: rgst.RepoOwner,
 		RepoName:  rgst.RepoName,

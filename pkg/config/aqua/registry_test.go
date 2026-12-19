@@ -93,6 +93,54 @@ func TestRegistry_Validate(t *testing.T) { //nolint:funlen
 	}
 }
 
+func TestRegistry_ValidateRepo(t *testing.T) {
+	t.Parallel()
+	data := []struct {
+		title     string
+		repoOwner string
+		repoName  string
+		ref       string
+		isErr     bool
+	}{
+		{title: "valid", repoOwner: regOwnerAquaproj, repoName: regNameAquaRegistry, ref: versionV080},
+		// ref is replaced by the command, so it isn't validated.
+		{title: "ref main", repoOwner: regOwnerAquaproj, repoName: regNameAquaRegistry, ref: "main"},
+		{title: "empty ref", repoOwner: regOwnerAquaproj, repoName: regNameAquaRegistry},
+		{title: "invalid ref", repoOwner: regOwnerAquaproj, repoName: regNameAquaRegistry, ref: "../v1?"},
+		{title: "empty repo_owner", repoName: regNameAquaRegistry, isErr: true},
+		{title: "empty repo_name", repoOwner: regOwnerAquaproj, isErr: true},
+		{title: "repo_owner with question", repoOwner: "aquaproj?", repoName: regNameAquaRegistry, isErr: true},
+		{title: "repo_name with question", repoOwner: regOwnerAquaproj, repoName: "aqua-registry/releases/latest?", isErr: true},
+		{title: "repo_name with hash", repoOwner: regOwnerAquaproj, repoName: "aqua-registry#", isErr: true},
+		{title: "repo_name with backslash", repoOwner: regOwnerAquaproj, repoName: `aqua\registry`, isErr: true},
+		{title: "repo_name with control character", repoOwner: regOwnerAquaproj, repoName: "aqua\nregistry", isErr: true},
+		{title: "repo_owner with slash", repoOwner: "aquaproj/aqua-registry", repoName: regNameAquaRegistry, isErr: true},
+		{title: "repo_owner dot", repoOwner: ".", repoName: regNameAquaRegistry, isErr: true},
+		{title: "repo_name double dots", repoOwner: regOwnerAquaproj, repoName: "..", isErr: true},
+	}
+	for _, d := range data {
+		t.Run(d.title, func(t *testing.T) {
+			t.Parallel()
+			r := &aqua.Registry{
+				Type:      pkgTypeGitHubContent,
+				RepoOwner: d.repoOwner,
+				RepoName:  d.repoName,
+				Ref:       d.ref,
+				Path:      pkgFooYaml,
+			}
+			if err := r.ValidateRepo(); err != nil {
+				if d.isErr {
+					return
+				}
+				t.Fatal(err)
+			}
+			if d.isErr {
+				t.Fatal("error must be returned")
+			}
+		})
+	}
+}
+
 func TestRegistry_FilePath(t *testing.T) {
 	t.Parallel()
 	data := []struct {
