@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/aquaproj/aqua/v2/pkg/config"
@@ -265,8 +266,8 @@ func TestPackageInfo_PkgPath(t *testing.T) { //nolint:funlen
 			if err != nil {
 				t.Fatal(err)
 			}
-			if pkgPath != d.exp {
-				t.Fatalf("wanted %v, got %v", d.exp, pkgPath)
+			if exp := filepath.FromSlash(d.exp); pkgPath != exp {
+				t.Fatalf("wanted %v, got %v", exp, pkgPath)
 			}
 		})
 	}
@@ -375,7 +376,7 @@ func TestPackage_ExePath_goBuildOutside(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if exp := "/tmp/aqua/pkgs/go_build/github.com/foo/bar/v1.0.0/bin/bar"; p != exp {
+	if exp := filepath.FromSlash("/tmp/aqua/pkgs/go_build/github.com/foo/bar/v1.0.0/bin/bar"); p != exp {
 		t.Fatalf("wanted %s, got %s", exp, p)
 	}
 }

@@ -1,6 +1,7 @@
 package policy_test
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/aquaproj/aqua/v2/pkg/policy"
@@ -56,7 +57,7 @@ func TestConfig_Init(t *testing.T) { //nolint:funlen
 						},
 						{
 							Type: registryTypeLocal,
-							Path: "/home/foo/registry.yaml",
+							Path: filepath.FromSlash("/home/foo/registry.yaml"),
 							Name: pkgFoo,
 						},
 					},
@@ -75,7 +76,7 @@ func TestConfig_Init(t *testing.T) { //nolint:funlen
 							RegistryName: pkgFoo,
 							Registry: &policy.Registry{
 								Type: registryTypeLocal,
-								Path: "/home/foo/registry.yaml",
+								Path: filepath.FromSlash("/home/foo/registry.yaml"),
 								Name: pkgFoo,
 							},
 						},
