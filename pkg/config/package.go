@@ -139,6 +139,19 @@ func CheckPathUnder(base, p string) error {
 	return nil
 }
 
+// CheckDirectChild checks that p is directly in the directory dir.
+//
+// It is the last line of defence against a command name moving the path of a link in
+// $AQUA_ROOT_DIR/bin, or of a file aqua cp writes, out of that directory:
+// registry.ValidateCommandName rejects such names before a path is built. dir may be
+// given as the user wrote it, such as "./dist/", so both are cleaned.
+func CheckDirectChild(dir, p string) error {
+	if filepath.Dir(filepath.Clean(p)) != filepath.Clean(dir) {
+		return slogerr.With(errPathOutsideDir, "path", p, "dir", dir) //nolint:wrapcheck
+	}
+	return nil
+}
+
 // AbsPkgPath returns the absolute path where the package should be installed.
 // It combines the root directory with the package-specific path.
 func (p *Package) AbsPkgPath(rootDir string, rt *runtime.Runtime) (string, error) {

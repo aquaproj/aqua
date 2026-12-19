@@ -17,6 +17,10 @@ func (is *Installer) validatePackage(logger *slog.Logger, param *ParamInstallPac
 		return fmt.Errorf("invalid package: %w", err)
 	}
 
+	if err := pkg.Package.ValidateCommandAliases(); err != nil {
+		return fmt.Errorf("invalid package: %w", err)
+	}
+
 	if err := pkgInfo.Validate(); err != nil {
 		return fmt.Errorf("invalid package: %w", err)
 	}

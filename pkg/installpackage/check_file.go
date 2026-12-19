@@ -75,6 +75,9 @@ func (is *Installer) checkAndCopyFile(ctx context.Context, logger *slog.Logger, 
 		if is.runtime.IsWindows() && filepath.Ext(exeName) == "" {
 			p += exeExt
 		}
+		if err := config.CheckDirectChild(is.copyDir, p); err != nil {
+			return fmt.Errorf("check the path to copy a file to: %w", err)
+		}
 		if err := is.Copy(p, exePath); err != nil {
 			return err
 		}

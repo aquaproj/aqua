@@ -21,6 +21,8 @@ import (
 	"github.com/suzuki-shunsuke/slog-error/slogerr"
 )
 
+const goosWindows = "windows"
+
 var (
 	errEscapeDest = errors.New("the file path escapes the extraction directory")
 	// errSparseMemberName is returned when a GNU sparse entry's name cannot be
@@ -185,7 +187,7 @@ const maxSymlinkHops = 255
 // symlinks (e.g. macOS /var -> /private/var), which would otherwise make every
 // entry look like an escape.
 func (h *handler) escapesDest(p string) bool {
-	return h.escapesDestOn(p, runtime.GOOS == "windows")
+	return h.escapesDestOn(p, runtime.GOOS == goosWindows)
 }
 
 // escapesDestOn is escapesDest for the given OS family, so that tests can run
@@ -366,7 +368,7 @@ func invalidName(p string, err error) bool {
 	if errors.Is(err, syscall.ENAMETOOLONG) {
 		return len(p) < pathMax()
 	}
-	return runtime.GOOS == "windows" && errors.Is(err, errWindowsInvalidName)
+	return runtime.GOOS == goosWindows && errors.Is(err, errWindowsInvalidName)
 }
 
 // pathMax returns the length of the longest path the OS accepts, erring on the
@@ -629,13 +631,16 @@ func (h *handler) extractSparseMembers(ctx context.Context, file string) error {
 	}
 	defer os.RemoveAll(stagingDir)
 
-	// "--" terminates option parsing so a member name starting with "-" is
-	// treated as an operand, not a flag.
-	args := []string{"-x", "-f", file, "-C", stagingDir, "--"}
+	args, cmdDir, removeArchive, err := sparseTarArgs(stagingDir, file)
+	if err != nil {
+		return err
+	}
+	defer removeArchive()
 	for _, m := range h.sparseMembers {
 		args = append(args, m.name)
 	}
 	cmd := osexec.Command(ctx, "tar", args...)
+	cmd.Dir = cmdDir
 	if _, err := h.executor.ExecAndOutputWhenFailure(cmd); err != nil {
 		return fmt.Errorf("extract GNU sparse files with the system tar command (a `tar` binary on PATH is required for GNU sparse archives): %w", err)
 	}
@@ -646,6 +651,84 @@ func (h *handler) extractSparseMembers(ctx context.Context, file string) error {
 		}
 	}
 	return nil
+}
+
+// sparseTarArgs returns the arguments of the system tar that extracts the
+// archive file into stagingDir, without the member operands, the directory to
+// run it in, and a function that removes what it created.
+func sparseTarArgs(stagingDir, file string) ([]string, string, func(), error) {
+	if runtime.GOOS != goosWindows {
+		// "--" terminates option parsing so a member name starting with "-" is
+		// treated as an operand, not a flag.
+		return []string{"-x", "-f", file, "-C", stagingDir, "--"}, "", func() {}, nil
+	}
+	// On Windows the tar runs in the staging directory and is given the archive
+	// by a path relative to it, so it gets no absolute path. The tar of Git for
+	// Windows (GNU tar built on MSYS) fails on a path like "C:\...": it takes
+	// the archive name for host:path on a remote host because of the colon
+	// ("Cannot connect to C: resolve failed"), and can't open it as the
+	// directory of -C.
+	// Other OSes keep the absolute paths: they resolve ".." physically, so a
+	// relative path built lexically breaks when dest is reached through a
+	// symbolic link. Windows folds ".." lexically.
+	archive, removeArchive, err := archivePathFrom(stagingDir, file)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	return []string{"-x", "-f", archive, "--"}, stagingDir, removeArchive, nil
+}
+
+// archivePathFrom returns the path of the archive file relative to dir, with
+// slashes, which both GNU tar and bsdtar on Windows accept. It starts with
+// "..", so it has no colon before the first slash. On Windows no relative path
+// leads to another volume, so if the archive is on another volume than dir, it
+// is copied next to dir first. The returned function removes the copy.
+func archivePathFrom(dir, file string) (string, func(), error) {
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", nil, fmt.Errorf("get the absolute path of the staging directory for GNU sparse files: %w", err)
+	}
+	absFile, err := filepath.Abs(file)
+	if err != nil {
+		return "", nil, fmt.Errorf("get the absolute path of the archive: %w", err)
+	}
+	if rel, err := filepath.Rel(absDir, absFile); err == nil {
+		return filepath.ToSlash(rel), func() {}, nil
+	}
+	cp, err := copyToTemp(filepath.Dir(absDir), absFile)
+	if err != nil {
+		return "", nil, fmt.Errorf("copy the archive next to the staging directory for GNU sparse files: %w", err)
+	}
+	remove := func() { _ = os.Remove(cp) }
+	rel, err := filepath.Rel(absDir, cp)
+	if err != nil {
+		remove()
+		return "", nil, fmt.Errorf("get the relative path of the archive: %w", err)
+	}
+	return filepath.ToSlash(rel), remove, nil
+}
+
+// copyToTemp copies the file src to a new temporary file in dir, and returns its path.
+func copyToTemp(dir, src string) (string, error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return "", fmt.Errorf("open a file: %w", err)
+	}
+	defer in.Close()
+	out, err := os.CreateTemp(dir, ".aqua-sparse-archive-")
+	if err != nil {
+		return "", fmt.Errorf("create a temporary file: %w", err)
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		_ = os.Remove(out.Name())
+		return "", fmt.Errorf("copy a file: %w", err)
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(out.Name())
+		return "", fmt.Errorf("close a file: %w", err)
+	}
+	return out.Name(), nil
 }
 
 // tarMemberMetaChars are the characters a sparse member's name may not contain.

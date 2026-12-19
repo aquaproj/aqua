@@ -1,6 +1,7 @@
 package osexec_test
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/aquaproj/aqua/v2/pkg/osexec"
@@ -8,6 +9,9 @@ import (
 
 func TestExecutorExec(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("/bin/date doesn't exist on Windows")
+	}
 	data := []struct {
 		name     string
 		exePath  string

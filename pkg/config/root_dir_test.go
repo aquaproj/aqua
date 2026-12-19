@@ -1,8 +1,11 @@
 package config_test
 
 import (
+	"path/filepath"
+	"runtime"
 	"testing"
 
+	"github.com/adrg/xdg"
 	"github.com/aquaproj/aqua/v2/pkg/config"
 	"github.com/suzuki-shunsuke/go-osenv/osenv"
 )
@@ -56,9 +59,16 @@ func TestGetRootDir(t *testing.T) {
 	for _, d := range data {
 		t.Run(d.name, func(t *testing.T) {
 			t.Parallel()
+			exp := d.exp
+			if runtime.GOOS == "windows" && d.setting == "" && d.env["AQUA_ROOT_DIR"] == "" {
+				// On Windows, the default comes from xdg.DataHome, which adrg/xdg
+				// computes from the real environment (%LOCALAPPDATA% by default)
+				// when the package is initialized, not from the mocked one.
+				exp = filepath.Join(xdg.DataHome, "aquaproj-aqua")
+			}
 			rootDir := config.GetRootDir(osenv.NewMock(d.env), d.setting)
-			if rootDir != d.exp {
-				t.Fatalf("wanted %s, got %s", d.exp, rootDir)
+			if rootDir != exp {
+				t.Fatalf("wanted %s, got %s", exp, rootDir)
 			}
 		})
 	}
