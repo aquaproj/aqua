@@ -315,7 +315,7 @@ func resolveSymlinks(p string, windowsClean bool) (string, bool) {
 // not a valid file name, in which case the walk keeps p literally.
 func readSymlink(p string) (string, bool, error) {
 	fi, err := os.Lstat(p)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || invalidName(filepath.Base(p), err) {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || invalidName(p, err) {
 		// p does not exist, a component before it is not a directory, or p's
 		// name is not a valid file name: the OS cannot follow p either.
 		return "", false, nil
@@ -340,21 +340,32 @@ func readSymlink(p string) (string, bool, error) {
 // name with a character a file name cannot have (e.g. "?" or "*").
 const errWindowsInvalidName = syscall.Errno(123)
 
-// maxNameLen is the longest file name most file systems accept (NAME_MAX).
-const maxNameLen = 255
-
-// invalidName reports whether err from stat'ing a path ending in the component
-// c says c itself is not a valid file name. The OS can then neither create nor
-// follow c, so nothing is written through it, and the walk may keep it
-// literally like a component that does not exist. Extraction then fails to
-// create the entry with a warning, as it did before. A name too long for the
-// whole path, by contrast, is not the component's fault, and the walk cannot
-// tell whether it is a symlink.
-func invalidName(c string, err error) bool {
-	if len(c) > maxNameLen && errors.Is(err, syscall.ENAMETOOLONG) {
-		return true
+// invalidName reports whether err from stat'ing p says p's name is not a valid
+// file name. The OS can then neither create nor follow it, so nothing is
+// written through it, and the walk may keep it literally like a component that
+// does not exist. Extraction then fails to create the entry with a warning, as
+// it did before.
+//
+// ENAMETOOLONG says so only when p as a whole is shorter than PATH_MAX: p holds
+// no symlinks, so the error then comes from a component longer than the file
+// system's NAME_MAX. Otherwise it may come from the length of p alone, which
+// the walk builds by expanding symlinks while the kernel follows them one at a
+// time, so the kernel may still follow p. A name's length in bytes does not
+// tell either: APFS accepts names up to 255 characters, not bytes.
+func invalidName(p string, err error) bool {
+	if errors.Is(err, syscall.ENAMETOOLONG) {
+		return len(p) < pathMax()
 	}
 	return runtime.GOOS == "windows" && errors.Is(err, errWindowsInvalidName)
+}
+
+// pathMax returns the length of the longest path the OS accepts, erring on the
+// short side for an OS not listed.
+func pathMax() int {
+	if runtime.GOOS == "linux" {
+		return 4096 //nolint:mnd
+	}
+	return 1024 //nolint:mnd
 }
 
 // followLink continues resolveSymlinks' walk through a symlink whose target is

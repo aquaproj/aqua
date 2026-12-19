@@ -1283,3 +1283,34 @@ func TestUnarchiver_Unarchive_invalidName(t *testing.T) {
 		t.Fatalf("unexpected content: %q", got)
 	}
 }
+
+// TestUnarchiver_Unarchive_longNameAfterSymlinks verifies that a long name is
+// not skipped as invalid when the path resolved through symlinks, not the name,
+// is what the OS finds too long. APFS accepts the 300-byte name below, and the
+// kernel follows the short entry path one symlink at a time, so the escaping
+// symlink must still be followed by the guard.
+// See https://github.com/aquaproj/aqua/security/advisories/GHSA-3pmf-2pq6-v4mp
+func TestUnarchiver_Unarchive_longNameAfterSymlinks(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	dest := filepath.Join(base, "root", "temp", "rand")
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a := strings.Repeat("a", 250)
+	b := strings.Repeat("b", 250)
+	c := strings.Repeat("c", 250)
+	evil := strings.Repeat("\u3042", 100) // 300 bytes in UTF-8
+	outside := filepath.Join(base, "outside")
+	err := unarchiveTarGz(t, dest,
+		dirEntry(a+"/"), dirEntry(a+"/"+b+"/"), dirEntry(a+"/"+b+"/"+c+"/"),
+		symlinkEntry("p", a),
+		symlinkEntry(a+"/q", b),
+		symlinkEntry(a+"/"+b+"/r", c),
+		symlinkEntry("p/q/r/"+evil, outside),
+		fileEntry("p/q/r/"+evil, "PWNED"),
+	)
+	if _, statErr := os.Lstat(outside); !os.IsNotExist(statErr) {
+		t.Fatalf("a file must not be created outside dest: %v (extraction error: %v)", statErr, err)
+	}
+}
