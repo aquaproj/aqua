@@ -14,6 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         ref:
+          # The pull request itself, with a fix for an entry whose name contains NUL.
+          - ""
           - 336ddc525fe363d93e0b3dbbd55d4a798835b1ee
           - v2.66.2
     defaults:
