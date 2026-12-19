@@ -200,6 +200,13 @@ func (h *handler) escapesDest(p string) bool {
 // resolves it, and the way aqua checked it before (resolveSymlinksLexical) --
 // and it escapes if any of them says so.
 func (h *handler) escapesDestOn(p string, windows bool) bool {
+	if strings.ContainsRune(p, 0) {
+		// No OS accepts NUL in a path: Go refuses to pass it to a system call,
+		// so nothing is written through p, and creating it fails with a
+		// warning as it did before. filepath.Abs fails on such a path on
+		// Windows, so this is decided before any of the checks below.
+		return false
+	}
 	absDest, err := absPath(h.dest, windows)
 	if err != nil {
 		return true
@@ -215,9 +222,12 @@ func (h *handler) escapesDestOn(p string, windows bool) bool {
 	if resolved, ok := resolveSymlinks(p, false); !ok || !within(dest, resolved) {
 		return true
 	}
-	if !windows {
-		return false
-	}
+	return windows && h.escapesDestWindows(p, dest)
+}
+
+// escapesDestWindows runs the checks escapesDestOn adds on Windows: the way
+// Windows resolves p, and the way aqua checked it before.
+func (h *handler) escapesDestWindows(p, dest string) bool {
 	if resolved, ok := resolveSymlinks(p, true); !ok || !within(dest, resolved) {
 		return true
 	}
@@ -341,7 +351,7 @@ func readSymlink(p string) (string, bool, error) {
 const errWindowsInvalidName = syscall.Errno(123)
 
 // invalidName reports whether err from stat'ing p says p's name is not a valid
-// file name (e.g. it contains NUL). The OS can then neither create nor follow it, so nothing is
+// file name. The OS can then neither create nor follow it, so nothing is
 // written through it, and the walk may keep it literally like a component that
 // does not exist. Extraction then fails to create the entry with a warning, as
 // it did before.
@@ -353,10 +363,6 @@ const errWindowsInvalidName = syscall.Errno(123)
 // time, so the kernel may still follow p. A name's length in bytes does not
 // tell either: APFS accepts names up to 255 characters, not bytes.
 func invalidName(p string, err error) bool {
-	if strings.ContainsRune(p, 0) {
-		// No OS accepts NUL in a path: Go refuses to pass it to a system call.
-		return true
-	}
 	if errors.Is(err, syscall.ENAMETOOLONG) {
 		return len(p) < pathMax()
 	}
