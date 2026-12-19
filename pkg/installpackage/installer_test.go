@@ -350,11 +350,14 @@ func Test_installer_InstallPackages(t *testing.T) { //nolint:funlen,maintidx
 			t.Parallel()
 			ctx := t.Context()
 			dir := t.TempDir()
+			var dirs []string
 			if goruntime.GOOS == "windows" && len(d.links) > 0 {
 				d.rt, d.files = toWindows(d.files)
 				d.links = nil
+				// The symbolic links created the bin directory, where the hard links go.
+				dirs = append(dirs, d.binDir)
 			}
-			testutil.WriteFiles(t, dir, d.files)
+			testutil.WriteFiles(t, dir, d.files, dirs...)
 			testutil.RootParam(dir, d.param)
 			linker := link.New()
 			for dest, src := range d.links {

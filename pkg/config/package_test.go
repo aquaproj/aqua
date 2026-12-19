@@ -376,7 +376,7 @@ func TestPackage_ExePath_goBuildOutside(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if exp := "/tmp/aqua/pkgs/go_build/github.com/foo/bar/v1.0.0/bin/bar"; p != exp {
+	if exp := filepath.FromSlash("/tmp/aqua/pkgs/go_build/github.com/foo/bar/v1.0.0/bin/bar"); p != exp {
 		t.Fatalf("wanted %s, got %s", exp, p)
 	}
 }

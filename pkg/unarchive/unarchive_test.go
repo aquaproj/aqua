@@ -531,10 +531,10 @@ func TestUnarchiver_Unarchive_gnuSparse(t *testing.T) {
 }
 
 // TestUnarchiver_Unarchive_gnuSparse_relativeDest verifies that GNU sparse
-// files are extracted into a relative extraction directory. The system tar runs
-// in the directory of the archive, so the staging directory it extracts to must
-// not be resolved against that directory. It changes the working directory, so
-// it cannot run in parallel.
+// files are extracted into a relative extraction directory. The system tar is
+// given the archive by a path relative to the staging directory, which is
+// relative when the extraction directory is. It changes the working directory,
+// so it cannot run in parallel.
 func TestUnarchiver_Unarchive_gnuSparse_relativeDest(t *testing.T) {
 	if _, err := exec.LookPath("tar"); err != nil {
 		t.Skip("the system tar command is required to extract GNU sparse archives")
