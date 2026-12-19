@@ -1,33 +1,33 @@
 {
   "checksums": [
     {
-      "id": "github_release/github.com/jdx/packslip/v1.12.0/packslip-v1.12.0-darwin-arm64.tar.xz",
-      "checksum": "32AB121129DBA4E6C0A43CA4DD9A535BD11BF2479C1BB5C4996F10097C14107E",
+      "id": "github_release/github.com/jdx/packslip/v1.12.1/packslip-v1.12.1-darwin-arm64.tar.xz",
+      "checksum": "A7613A76096A8A30538329494C71DAC8FD290E476788B76986573C287769FA24",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/jdx/packslip/v1.12.0/packslip-v1.12.0-linux-arm64.tar.xz",
-      "checksum": "E73D23DF88D998C882CD1DB1B988355FE329A03548FC4F5E99CAF69F8B09B52E",
+      "id": "github_release/github.com/jdx/packslip/v1.12.1/packslip-v1.12.1-linux-arm64.tar.xz",
+      "checksum": "75587B11EE7E7E87B75301AEAE1F844362AB5F635EF19C59B5CD3C601258BFA8",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/jdx/packslip/v1.12.0/packslip-v1.12.0-linux-x64.tar.xz",
-      "checksum": "1181162A7DCD6A4DEA85B98A2D089B81A35AD89FE347D4054BC4A572440589D0",
+      "id": "github_release/github.com/jdx/packslip/v1.12.1/packslip-v1.12.1-linux-x64.tar.xz",
+      "checksum": "BB65576DA9AA5915CD465CEFE7D8EF84416569377AF82C0F5B1E92570699D903",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/jdx/packslip/v1.12.0/packslip-v1.12.0-windows-arm64.zip",
-      "checksum": "8AA9D637884BDABF84A56248E6B329C8F290452730D40442E15BB7DEE101E7CF",
+      "id": "github_release/github.com/jdx/packslip/v1.12.1/packslip-v1.12.1-windows-arm64.zip",
+      "checksum": "E017B33877C0F89AB5AB9C0C83E851FE8840D0A3EF00FBBAE045BB03584A768D",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/jdx/packslip/v1.12.0/packslip-v1.12.0-windows-x64.zip",
-      "checksum": "34A33E918088DE918B008FD6506F0E0756F43459161EEF3FA5DE90FA8CFEEE1D",
+      "id": "github_release/github.com/jdx/packslip/v1.12.1/packslip-v1.12.1-windows-x64.zip",
+      "checksum": "EDAE4481755C7C7924027EE08B4FCED7BC76FE64F89590D975076BAF86E186CC",
       "algorithm": "sha256"
     },
     {
-      "id": "registries/github_content/github.com/aquaproj/aqua-registry/v4.606.0/registry.yaml",
-      "checksum": "6A9A3586DB7D9363205B983EDEB60EDAEA3643CCCC3E96BABF789CB6EF3D10F4",
+      "id": "registries/github_content/github.com/aquaproj/aqua-registry/v4.607.0/registry.yaml",
+      "checksum": "B8F6F4C568DFA650AC85E0CB543E8428280FAB6373E724784A8DD181A907DF82",
       "algorithm": "sha256"
     }
   ]

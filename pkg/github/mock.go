@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 
 	"github.com/google/go-github/v93/github"
 )
@@ -22,6 +23,8 @@ var (
 )
 
 type MockRepositoriesService struct {
+	// GetLatestReleaseCalls is the number of calls of GetLatestRelease.
+	GetLatestReleaseCalls atomic.Int32
 	Releases []*github.RepositoryRelease
 	Content  string
 	Repo     *github.Repository
@@ -32,6 +35,7 @@ type MockRepositoriesService struct {
 }
 
 func (m *MockRepositoriesService) GetLatestRelease(ctx context.Context, repoOwner, repoName string) (*github.RepositoryRelease, *github.Response, error) {
+	m.GetLatestReleaseCalls.Add(1)
 	if len(m.Releases) == 0 {
 		return nil, nil, errReleaseNotFound
 	}

@@ -33,14 +33,84 @@ func TestController_UpdateChecksum(t *testing.T) { //nolint:funlen,maintidx
 		// expChecksums are IDs that must appear in the checksum file the command
 		// writes next to the configuration file.
 		expChecksums []string
+		// unexpChecksums are IDs that must not appear in the checksum file.
+		unexpChecksums []string
 		// expContents are strings the checksum file must contain.
 		expContents []string
-		verifier    *checksumgetter.MockChecksumFileVerifier
-		rt          *runtime.Runtime
-		chkDL       download.ChecksumDownloader
-		downloader  download.ClientAPI
-		isErr       bool
+		// expRegistryDownloads is the expected number of calls of the registry downloader.
+		// It isn't checked if it's nil.
+		expRegistryDownloads *int32
+		verifier             *checksumgetter.MockChecksumFileVerifier
+		rt                   *runtime.Runtime
+		chkDL                download.ChecksumDownloader
+		downloader           download.ClientAPI
+		isErr                bool
 	}{
+		{
+			name: "invalid registry without name isn't downloaded",
+			param: &config.Param{
+				All: true,
+			},
+			cfgFiles: []string{"aqua.yaml"},
+			expChecksums: []string{
+				"github_release/github.com/cli/cli/v2.17.0/",
+			},
+			unexpChecksums: []string{
+				"registries/github_content/",
+			},
+			expRegistryDownloads: new(int32(0)),
+			isErr:                true,
+			cfgReader: &reader.MockConfigReader{
+				Cfg: &aqua.Config{
+					Checksum: &aqua.Checksum{
+						Enabled: new(true),
+					},
+					Registries: aqua.Registries{
+						"": {
+							Type:      "github_content",
+							RepoOwner: "aquaproj",
+							RepoName:  "aqua-registry/contents/registry.yaml?ref=v4.0.0#",
+							Ref:       "v4.0.0",
+							Path:      "registry.yaml",
+						},
+					},
+					Packages: []*aqua.Package{
+						{
+							Name:     "cli/cli",
+							Version:  "v2.17.0",
+							Registry: "standard",
+						},
+					},
+				},
+			},
+			registryInstaller: &rgst.MockInstaller{
+				M: map[string]*registry.Config{
+					"standard": {
+						PackageInfos: registry.PackageInfos{
+							{
+								RepoOwner: "cli",
+								RepoName:  "cli",
+								Type:      "github_release",
+								Asset:     "gh_{{trimV .Version}}_{{.OS}}_{{.Arch}}.{{.Format}}",
+							},
+						},
+					},
+				},
+			},
+			registryDownloader: &domain.MockGitHubContentFileDownloader{
+				File: &domain.GitHubContentFile{
+					String: "packages: []\n",
+				},
+			},
+			rt: &runtime.Runtime{
+				GOOS:   "darwin",
+				GOARCH: "arm64",
+			},
+			chkDL: &download.MockChecksumDownloader{},
+			downloader: &download.Mock{
+				RC: io.NopCloser(strings.NewReader("hello")),
+			},
+		},
 		{
 			name: "normal",
 			param: &config.Param{
@@ -296,35 +366,63 @@ ed2ed654e1afb92e5292a43213e17ecb0fe0ec50c19fe69f0d185316a17d39fa  gh_2.17.0_linu
 			}
 			getter := checksumgetter.New(d.chkDL, d.downloader, verifier)
 			ctrl := updatechecksum.New(d.param, cfgFinder, d.cfgReader, d.registryInstaller, d.rt, getter, d.registryDownloader)
-			if err := ctrl.UpdateChecksum(ctx, logger, d.param); err != nil {
-				if d.isErr {
-					return
-				}
-				t.Fatal(err)
+			err := ctrl.UpdateChecksum(ctx, logger, d.param)
+			checkErr(t, err, d.isErr)
+			if d.expRegistryDownloads != nil {
+				checkRegistryDownloads(t, d.registryDownloader, *d.expRegistryDownloads)
 			}
-			if d.isErr {
-				t.Fatal("error should be returned")
+			if err != nil && len(d.expChecksums)+len(d.expContents)+len(d.unexpChecksums) == 0 {
+				// The command failed as expected, and nothing is expected of the checksum file.
+				return
 			}
 			// The checksums are written next to the configuration file. Without
 			// this the test only checks that the command doesn't fail, which it
 			// also doesn't when every checksum is silently discarded.
 			for _, f := range cfgFiles {
-				assertChecksumFile(t, filepath.Join(filepath.Dir(f), "aqua-checksums.json"), append(d.expChecksums, d.expContents...))
+				checkChecksumFile(t, filepath.Join(filepath.Dir(f), "aqua-checksums.json"), append(d.expChecksums, d.expContents...), d.unexpChecksums)
 			}
 		})
 	}
 }
 
-// assertChecksumFile checks that the checksum file contains each string of exp.
-func assertChecksumFile(t *testing.T, p string, exp []string) {
+// checkErr checks that err is returned if and only if isErr is true.
+func checkErr(t *testing.T, err error, isErr bool) {
+	t.Helper()
+	if err != nil && !isErr {
+		t.Fatal(err)
+	}
+	if err == nil && isErr {
+		t.Fatal("error should be returned")
+	}
+}
+
+// checkRegistryDownloads checks the number of calls of the registry downloader.
+func checkRegistryDownloads(t *testing.T, downloader updatechecksum.GitHubContentFileDownloader, exp int32) {
+	t.Helper()
+	m, ok := downloader.(*domain.MockGitHubContentFileDownloader)
+	if !ok {
+		t.Fatal("the registry downloader must be *domain.MockGitHubContentFileDownloader to check the number of calls")
+	}
+	if n := m.Calls.Load(); n != exp {
+		t.Fatalf("the registry downloader was called %d times, want %d", n, exp)
+	}
+}
+
+// checkChecksumFile checks that the checksum file has expIDs and doesn't have unexpIDs.
+func checkChecksumFile(t *testing.T, p string, expIDs, unexpIDs []string) {
 	t.Helper()
 	b, err := os.ReadFile(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range exp {
-		if !strings.Contains(string(b), s) {
-			t.Fatalf("%s doesn't contain %s: %s", p, s, string(b))
+	for _, id := range expIDs {
+		if !strings.Contains(string(b), id) {
+			t.Fatalf("%s doesn't have the checksum of %s: %s", p, id, string(b))
+		}
+	}
+	for _, id := range unexpIDs {
+		if strings.Contains(string(b), id) {
+			t.Fatalf("%s must not have the checksum of %s: %s", p, id, string(b))
 		}
 	}
 }
