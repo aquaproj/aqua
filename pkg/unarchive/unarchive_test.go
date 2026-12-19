@@ -1223,3 +1223,42 @@ func TestUnarchiver_Unarchive_windowsRootedTarget(t *testing.T) {
 		})
 	}
 }
+
+// TestUnarchiver_Unarchive_longResolvedPath verifies that a symlink is not
+// skipped when the path resolved so far outgrows PATH_MAX. The kernel walks one
+// directory at a time and can still follow it, so the guard must not treat a
+// component it cannot stat as one that does not exist.
+// See https://github.com/aquaproj/aqua/security/advisories/GHSA-3pmf-2pq6-v4mp
+func TestUnarchiver_Unarchive_longResolvedPath(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	dest := filepath.Join(base, "root", "temp", "rand")
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Each level adds a 250-character directory to the resolved path while the
+	// entry name grows by two characters, so 18 levels exceed PATH_MAX on
+	// Linux (4096) and macOS (1024).
+	const levels = 18
+	long := strings.Repeat("a", 250)
+	entries := make([]tarEntry, 0, 2*levels+4)
+	entries = append(entries, dirEntry(long+"/"), symlinkEntry("s", long))
+	name := "s"
+	for range levels {
+		entries = append(entries,
+			dirEntry(name+"/"+long+"/"),
+			symlinkEntry(name+"/x", long),
+		)
+		name += "/x"
+	}
+	entries = append(entries,
+		symlinkEntry(name+"/evil", strings.Repeat("../", levels+2)+"outside"),
+		fileEntry(name+"/evil", "PWNED"),
+	)
+	if err := unarchiveTarGz(t, dest, entries...); err == nil {
+		t.Fatal("an error must be returned for an entry escaping the extraction directory")
+	}
+	if _, err := os.Lstat(filepath.Join(base, "root", "temp", "outside")); !os.IsNotExist(err) {
+		t.Fatalf("a file must not be created outside dest: %v", err)
+	}
+}

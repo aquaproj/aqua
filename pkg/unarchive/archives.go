@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 
 	"github.com/aquaproj/aqua/v2/pkg/osexec"
 	"github.com/aquaproj/aqua/v2/pkg/osfile"
@@ -309,14 +311,20 @@ func resolveSymlinks(p string, windowsClean bool) (string, bool) {
 }
 
 // readSymlink returns the target of p if p is a symlink. It returns false
-// without an error if p is not a symlink or cannot be stat'd (e.g. it does not
-// exist), in which case the walk keeps p literally.
+// without an error if p is not a symlink or does not exist, in which case the
+// walk keeps p literally.
 func readSymlink(p string) (string, bool, error) {
 	fi, err := os.Lstat(p)
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		// p does not exist, or a component before it is not a directory: the
 		// OS cannot follow p either.
-		return "", false, nil //nolint:nilerr
+		return "", false, nil
+	}
+	if err != nil {
+		// Any other error (e.g. ENAMETOOLONG once the resolved path outgrows
+		// PATH_MAX, which the kernel walking one directory at a time does not
+		// hit) leaves it unknown whether p is a symlink.
+		return "", false, fmt.Errorf("get a file's information: %w", err)
 	}
 	if fi.Mode()&os.ModeSymlink == 0 {
 		return "", false, nil
