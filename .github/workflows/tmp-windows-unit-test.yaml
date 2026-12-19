@@ -1,0 +1,31 @@
+---
+# Temporary: run the unit tests of pkg/unarchive on Windows once.
+# This pull request is closed without being merged.
+name: Windows unit test (temporary)
+on: pull_request
+permissions: {}
+jobs:
+  test:
+    timeout-minutes: 30
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        ref:
+          - 336ddc525fe363d93e0b3dbbd55d4a798835b1ee
+          - v2.66.2
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{matrix.ref}}
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go test -v -count=1 ./pkg/unarchive/
