@@ -75,6 +75,12 @@ func TestHandler_escapesDestOn(t *testing.T) { //nolint:funlen
 			path: "bin/x",
 		},
 		{
+			// No OS accepts NUL in a path, so creating it fails with a warning
+			// and nothing is written. filepath.Abs fails on it on Windows.
+			name: "name containing NUL",
+			path: "a\x00b",
+		},
+		{
 			name: "dangling symlink inside",
 			nodes: []node{
 				{path: "sub", dir: true},
