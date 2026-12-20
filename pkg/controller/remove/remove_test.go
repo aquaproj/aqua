@@ -338,6 +338,25 @@ func TestController_Remove_lockedPackageInvalidFileName(t *testing.T) {
 	}
 }
 
+// Without removing links, the file names aren't checked, as before: only the links' paths
+// are built from them.
+func TestController_Remove_lockedPackageInvalidFileNamePackageOnly(t *testing.T) {
+	t.Parallel()
+	newEntry := ghEntry("v2.1.0")
+	newEntry.Commands = []string{"../gh"}
+	h := newHarnessWithMode(t, ghConfig("v2.0.0", "v2.1.0"), lockFile(ghEntry("v2.0.0"), newEntry), linux(), &config.RemoveMode{Package: true})
+	h.g2.fileNames = map[string]string{"v2.1.0": "../gh"}
+	if err := h.remove(t, &config.Param{Args: []string{"cli/cli"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(h.rootDir, "pkgs", "github_release", "github.com", "cli", "cli")); !os.IsNotExist(err) {
+		t.Error("every version of cli/cli must be removed")
+	}
+	if _, err := os.Stat(filepath.Join(h.rootDir, "bin", "gh")); err != nil {
+		t.Errorf("the link must be kept: %v", err)
+	}
+}
+
 // A package that isn't in the lock file, or isn't declared in aqua.yaml, and a package
 // without a lock file are found among every registry, as before.
 func TestController_Remove_unlockedPackage(t *testing.T) {
