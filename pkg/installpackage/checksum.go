@@ -228,13 +228,14 @@ func (is *Installer) verifyChecksum(ctx context.Context, logger *slog.Logger, pa
 	checksumID := param.ChecksumID
 	tempFilePath := param.TempFilePath
 
+	// A checksum taken from its source is recorded only once the asset matches it below,
+	// so a checksum the asset doesn't match isn't left in aqua-checksums.json.
 	if chksum == nil && pkgInfo.Checksum.GetEnabled() {
 		var err error
 		chksum, err = is.getChecksumFromSource(ctx, logger, pkg, param.AssetName, checksumID)
 		if err != nil {
 			return err
 		}
-		checksums.Set(checksumID, chksum)
 	}
 
 	algorithm := "sha256"

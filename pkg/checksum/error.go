@@ -14,4 +14,10 @@ var (
 
 	// ErrNoChecksumIsFound indicates that no checksum was found for the requested resource.
 	ErrNoChecksumIsFound = errors.New("no checksum is found")
+
+	// errChecksumIsNotHex indicates that a checksum isn't a hex digest.
+	errChecksumIsNotHex = errors.New("the checksum isn't a hex digest")
+
+	// errChecksumLength indicates that a checksum's length doesn't match its algorithm.
+	errChecksumLength = errors.New("the checksum's length doesn't match the algorithm")
 )
