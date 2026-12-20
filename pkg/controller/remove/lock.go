@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/aquaproj/aqua/v2/pkg/config/aqua"
+	"github.com/aquaproj/aqua/v2/pkg/config/registry"
 	"github.com/aquaproj/aqua/v2/pkg/lockfile"
 	"github.com/aquaproj/aqua/v2/pkg/lockresolve"
 	"github.com/aquaproj/aqua/v2/pkg/runtime"
@@ -50,18 +51,12 @@ func (c *Controller) removeLockedPackages(ctx context.Context, logger *slog.Logg
 			continue
 		}
 		logger := logger.With("package_name", pkgName)
-		for _, t := range targets {
-			// A lock file that disagrees with the registry fails here, as it does for
-			// which: it is to be brought up to date rather than worked around by
-			// reading every registry.
-			def, err := src.Locked(ctx, logger, t.pkg, t.entry)
-			if err != nil {
-				return nil, fmt.Errorf("read the package from its registry: %w", slogerr.With(err,
-					"package_name", pkgName,
-					"package_version", t.pkg.Version,
-				))
-			}
-			if err := c.removePackage(logger, c.rootDir, def.PackageInfo()); err != nil {
+		pkgInfos, err := c.lockedPackageInfos(ctx, logger, src, pkgName, targets)
+		if err != nil {
+			return nil, err
+		}
+		for _, pkgInfo := range pkgInfos {
+			if err := c.removePackage(logger, c.rootDir, pkgInfo); err != nil {
 				return nil, fmt.Errorf("remove a package: %w", slogerr.With(err,
 					"package_name", pkgName,
 				))
@@ -69,6 +64,37 @@ func (c *Controller) removeLockedPackages(ctx context.Context, logger *slog.Logg
 		}
 	}
 	return rest, nil
+}
+
+// lockedPackageInfos reads the definition of every version of the package, and checks the
+// paths of each before any version is removed: the definitions come from registries that
+// aqua.yaml may name without the policy allowing them, and one with an invalid path
+// leaves every version of the package as it is.
+func (c *Controller) lockedPackageInfos(ctx context.Context, logger *slog.Logger, src *lockresolve.Source, pkgName string, targets []*lockedTarget) ([]*registry.PackageInfo, error) {
+	pkgInfos := make([]*registry.PackageInfo, 0, len(targets))
+	for _, t := range targets {
+		// A lock file that disagrees with the registry fails here, as it does for
+		// which: it is to be brought up to date rather than worked around by
+		// reading every registry.
+		def, err := src.Locked(ctx, logger, t.pkg, t.entry)
+		if err != nil {
+			return nil, fmt.Errorf("read the package from its registry: %w", slogerr.With(err,
+				"package_name", pkgName,
+				"package_version", t.pkg.Version,
+			))
+		}
+		pkgInfo := def.PackageInfo()
+		if c.mode.Package {
+			if _, err := pkgInfo.PkgPaths(); err != nil {
+				return nil, fmt.Errorf("get the paths of the package: %w", slogerr.With(err,
+					"package_name", pkgName,
+					"package_version", t.pkg.Version,
+				))
+			}
+		}
+		pkgInfos = append(pkgInfos, pkgInfo)
+	}
+	return pkgInfos, nil
 }
 
 // lockedTargets is the packages of aqua.yaml a package name on the command line names, each

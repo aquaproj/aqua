@@ -69,6 +69,8 @@ func (i *fakeInstaller) InstallLockedRegistry(context.Context, *slog.Logger, *aq
 // it was asked for.
 type fakeG2 struct {
 	asked []string
+	// repoOwners overrides the owner of the definition of a version.
+	repoOwners map[string]string
 }
 
 func (g *fakeG2) RefreshDefinitions(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string) (*g2.Resolved, error) {
@@ -78,10 +80,14 @@ func (g *fakeG2) RefreshDefinitions(ctx context.Context, logger *slog.Logger, pk
 func (g *fakeG2) Definitions(_ context.Context, _ *slog.Logger, pkgName, version string, _ []string) (*g2.Resolved, error) {
 	g.asked = append(g.asked, pkgName+"@"+version)
 	pkgs := make([]*lockfile.Package, 0, 2)
+	owner := "cli"
+	if o, ok := g.repoOwners[version]; ok {
+		owner = o
+	}
 	for _, env := range [][2]string{{"linux", "amd64"}, {"darwin", "arm64"}} {
 		pkgs = append(pkgs, &lockfile.Package{
 			Name: pkgName, Version: version, OS: env[0], Arch: env[1],
-			Type: "github_release", RepoOwner: "cli", RepoName: "cli", Asset: "gh.tar.gz",
+			Type: "github_release", RepoOwner: owner, RepoName: "cli", Asset: "gh.tar.gz",
 			Checksum: "aaa", ChecksumAlgorithm: "sha256",
 			Files: []*lockfile.File{{Name: "gh"}},
 		})
@@ -267,6 +273,26 @@ func TestController_Remove_lockedPackageVersions(t *testing.T) {
 	h.assertRemoved(t)
 	if len(h.g2.asked) != 2 {
 		t.Errorf("asked aqua-registry-g2 for %v, want both versions", h.g2.asked)
+	}
+}
+
+// The definition of every version is checked before any version is removed: one whose path
+// leads out of the packages directory leaves every version and the link as they are.
+func TestController_Remove_lockedPackageInvalidPath(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, ghConfig("v2.0.0", "v2.1.0"), lockFile(ghEntry("v2.0.0"), ghEntry("v2.1.0")), linux())
+	h.g2.repoOwners = map[string]string{"v2.1.0": "../../../.."}
+	if err := h.remove(t, &config.Param{Args: []string{"cli/cli"}}); err == nil {
+		t.Fatal("removing a package with an invalid path should fail")
+	}
+	for _, p := range []string{
+		filepath.Join(h.rootDir, "pkgs", "github_release", "github.com", "cli", "cli", "v2.0.0"),
+		filepath.Join(h.rootDir, "pkgs", "github_release", "github.com", "cli", "cli", "v2.1.0"),
+		filepath.Join(h.rootDir, "bin", "gh"),
+	} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s must be kept: %v", p, err)
+		}
 	}
 }
 

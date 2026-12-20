@@ -536,6 +536,7 @@ func TestPackageInfo_PkgPaths_forgeRelease(t *testing.T) {
 		owner string
 		name  string
 		exp   string
+		isErr bool
 	}{
 		{
 			title: "a Forgejo instance",
@@ -569,6 +570,7 @@ func TestPackageInfo_PkgPaths_forgeRelease(t *testing.T) {
 			typ:   registry.PkgInfoTypeForgejoRelease,
 			host:  "codeberg.org",
 			owner: "*",
+			isErr: true,
 		},
 		{
 			title: "a name that is a path out of the packages",
@@ -576,6 +578,7 @@ func TestPackageInfo_PkgPaths_forgeRelease(t *testing.T) {
 			host:  "gitlab.com",
 			owner: "gitlab-org",
 			name:  "..",
+			isErr: true,
 		},
 		{
 			// A repository called .github is a repository; what is refused is a
@@ -591,6 +594,7 @@ func TestPackageInfo_PkgPaths_forgeRelease(t *testing.T) {
 			title: "a host that is a path out of the packages",
 			typ:   registry.PkgInfoTypeForgejoRelease,
 			host:  "../../..",
+			isErr: true,
 		},
 		{
 			// aqua remove expands the path as a glob, so this one would be every
@@ -598,11 +602,13 @@ func TestPackageInfo_PkgPaths_forgeRelease(t *testing.T) {
 			title: "a host that is a pattern",
 			typ:   registry.PkgInfoTypeForgejoRelease,
 			host:  "*",
+			isErr: true,
 		},
 		{
 			title: "a host that is a dot",
 			typ:   registry.PkgInfoTypeForgejoRelease,
 			host:  ".",
+			isErr: true,
 		},
 		{
 			title: "no instance at all",
@@ -627,16 +633,12 @@ func TestPackageInfo_PkgPaths_forgeRelease(t *testing.T) {
 				RepoName:  name,
 				Asset:     "mergiraf.tar.gz",
 			}
-			paths := pkgInfo.PkgPaths()
-			if d.exp == "" {
-				if len(paths) != 0 {
-					t.Fatalf("wanted no path, got %v", paths)
-				}
-				return
+			paths, err := pkgInfo.PkgPaths()
+			var exp []string
+			if d.exp != "" {
+				exp = []string{d.exp}
 			}
-			if _, ok := paths[d.exp]; !ok || len(paths) != 1 {
-				t.Fatalf("wanted %s, got %v", d.exp, paths)
-			}
+			assertPkgPaths(t, paths, err, d.isErr, exp)
 		})
 	}
 }
