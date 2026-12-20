@@ -2,6 +2,7 @@ package installpackage
 
 import (
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/aquaproj/aqua/v2/pkg/checksum"
@@ -17,7 +18,10 @@ func TestInstaller_verifyChecksum(t *testing.T) { //nolint:funlen
 		name  string
 		param *ParamVerifyChecksum
 		isErr bool
-		inst  *Installer
+		// errMsg is what the error must say, which tells a checksum file giving a
+		// broken value from an asset that doesn't match it.
+		errMsg string
+		inst   *Installer
 	}{
 		{
 			name: "normal",
@@ -72,6 +76,46 @@ ed2ed654e1afb92e5292a43213e17ecb0fe0ec50c19fe69f0d185316a17d39fa  gh_2.17.0_linu
 				},
 			},
 		},
+		{
+			// The checksum file's value is the whole line, which a too broad regular
+			// expression captures. It is rejected as a value, not compared with the
+			// asset.
+			name: "the checksum file gives a value that isn't a checksum",
+			param: &ParamVerifyChecksum{
+				AssetName: "gh_2.17.0_macOS_amd64.tar.gz",
+				Pkg: &config.Package{
+					PackageInfo: &registry.PackageInfo{
+						Type: pkgTypeGitHubRelease,
+						Checksum: &registry.Checksum{
+							Type:       pkgTypeGitHubRelease,
+							Algorithm:  algoSHA256,
+							FileFormat: algoTypeRegexp,
+							Pattern: &registry.ChecksumPattern{
+								Checksum: "^(.+)$",
+								File:     "^\\b[A-Fa-f0-9]{64}\\b\\s+(\\S+)$",
+							},
+						},
+					},
+				},
+				Checksums:    checksum.New(),
+				ChecksumID:   "github_release/github.com/cli/cli/v2.17.0/gh_2.17.0_macOS_amd64.tar.gz",
+				TempFilePath: "/tmp/verify_checksum/tempfile",
+			},
+			isErr:  true,
+			errMsg: "isn't a hex digest",
+			inst: &Installer{
+				checksumDownloader: &download.MockChecksumDownloader{
+					Body: `3516a4d84f7b69ea5752ca2416895a2705910af3ed6815502af789000fc7e963  gh_2.17.0_macOS_amd64.tar.gz`,
+				},
+				runtime: &runtime.Runtime{
+					GOOS:   osDarwin,
+					GOARCH: "amd64",
+				},
+				checksumCalculator: &MockChecksumCalculator{
+					Checksum: "3516a4d84f7b69ea5752ca2416895a2705910af3ed6815502af789000fc7e963",
+				},
+			},
+		},
 	}
 	logger := slog.New(slog.DiscardHandler)
 	for _, d := range data {
@@ -82,6 +126,9 @@ ed2ed654e1afb92e5292a43213e17ecb0fe0ec50c19fe69f0d185316a17d39fa  gh_2.17.0_linu
 
 			if err := inst.verifyChecksum(ctx, logger, d.param); err != nil {
 				if d.isErr {
+					if d.errMsg != "" && !strings.Contains(err.Error(), d.errMsg) {
+						t.Fatalf("wanted an error with %q, got %v", d.errMsg, err)
+					}
 					return
 				}
 				t.Fatal(err)

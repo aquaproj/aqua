@@ -73,10 +73,7 @@ func GetChecksumOfVersion(logger *slog.Logger, assetName, checksumFileContent st
 		if !ok {
 			return "", ErrNoChecksumInJSON
 		}
-		if err := ValidateChecksum(a, checksumConfig.GetAlgorithm()); err != nil {
-			return "", slogerr.With(err, "asset_name", assetName) //nolint:wrapcheck
-		}
-		return a, nil
+		return validateFound(a, assetName, checksumConfig)
 	}
 	m, s, err := ParseChecksumFile(checksumFileContent, checksumConfig)
 	logger = logger.With("checksum_file_format", checksumConfig.FileFormat)
@@ -94,13 +91,23 @@ func GetChecksumOfVersion(logger *slog.Logger, assetName, checksumFileContent st
 		return "", fmt.Errorf("parse a checksum file: %w", err)
 	}
 	if s != "" {
-		return s, nil
+		return validateFound(s, assetName, checksumConfig)
 	}
 	if a, ok := FindChecksum(m, assetName); ok {
-		return a, nil
+		return validateFound(a, assetName, checksumConfig)
 	}
 	showFileContent(logger, checksumFileContent)
 	return "", ErrNoChecksumIsFound
+}
+
+// validateFound returns the checksum a checksum file gives for the asset, once it is a
+// hex digest of the algorithm's length. Only the value looked up is checked: a line the
+// asset isn't on, such as a heading, can hold anything.
+func validateFound(chksum, assetName string, checksumConfig *registry.Checksum) (string, error) {
+	if err := ValidateChecksum(chksum, checksumConfig.GetAlgorithm()); err != nil {
+		return "", slogerr.With(err, "asset_name", assetName) //nolint:wrapcheck
+	}
+	return chksum, nil
 }
 
 // FindChecksum is the checksum one parsed checksum file gives for one asset.
@@ -131,8 +138,11 @@ func ParseChecksumFile(content string, checksumConfig *registry.Checksum) (map[s
 // checksum file's expression is given.
 //
 // A JSON checksum file returns ErrNoChecksumInJSON when it lists nothing for the
-// version. The checksums it returns aren't validated: each is validated when it is
-// looked up for an asset (see ValidateChecksum).
+// version.
+//
+// The checksums it returns aren't validated, whatever the format: a line no asset is
+// looked up on can hold anything. Each is validated when it is looked up for an asset
+// (see ValidateChecksum).
 func ParseChecksumFileOfVersion(content string, checksumConfig *registry.Checksum, version string) (map[string]string, string, error) {
 	if IsJSON(checksumConfig) {
 		m, err := parseJSON(content, checksumConfig, version)
