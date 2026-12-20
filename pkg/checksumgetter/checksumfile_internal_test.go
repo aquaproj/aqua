@@ -67,6 +67,18 @@ func TestGetter_getChecksumsFromChecksumFile_validate(t *testing.T) { //nolint:f
 			want:    sha256Sum,
 		},
 		{
+			// Another environment reading the same file is checked too, whether or
+			// not its checksum is recorded already.
+			name: "default format: a line for another environment reading the file is checked",
+			chk:  &registry.Checksum{Algorithm: "sha256"},
+			assetNames: assetIDs{
+				asset:                      {{id: id, fileID: fileID}},
+				"tool-darwin-arm64.tar.gz": {{id: "id-darwin-arm64", fileID: fileID}},
+			},
+			content: sha256Sum + "  " + asset + "\nbroken  tool-darwin-arm64.tar.gz\n",
+			errMsg:  "isn't a hex digest",
+		},
+		{
 			name:       "raw",
 			chk:        &registry.Checksum{Algorithm: "sha256", FileFormat: "raw"},
 			assetNames: assetIDs{asset: {{id: id, fileID: fileID}}},
