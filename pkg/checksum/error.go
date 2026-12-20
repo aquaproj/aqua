@@ -14,4 +14,18 @@ var (
 
 	// ErrNoChecksumIsFound indicates that no checksum was found for the requested resource.
 	ErrNoChecksumIsFound = errors.New("no checksum is found")
+
+	// ErrNoChecksumInJSON indicates that a JSON checksum file lists no checksum of the
+	// asset for the version. It isn't a failure: the checksum is calculated from the
+	// asset instead.
+	ErrNoChecksumInJSON = errors.New("the JSON checksum file lists no checksum of the asset for the version")
+
+	// errChecksumExprIsRequired indicates that file_format is json but expr isn't set.
+	errChecksumExprIsRequired = errors.New("checksum.expr is required when checksum.file_format is json")
+
+	// errChecksumIsNotHex indicates that a checksum isn't a hex digest.
+	errChecksumIsNotHex = errors.New("the checksum isn't a hex digest")
+
+	// errChecksumLength indicates that a checksum's length doesn't match its algorithm.
+	errChecksumLength = errors.New("the checksum's length doesn't match the algorithm")
 )

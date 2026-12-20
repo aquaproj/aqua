@@ -1,6 +1,12 @@
 package checksum
 
 import (
+	"crypto/md5"  //nolint:gosec
+	"crypto/sha1" //nolint:gosec
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -8,8 +14,31 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/aquaproj/aqua/v2/pkg/config/aqua"
 	"github.com/aquaproj/aqua/v2/pkg/config/registry"
+	"github.com/aquaproj/aqua/v2/pkg/expr"
+	"github.com/suzuki-shunsuke/slog-error/slogerr"
 )
+
+// FileFormatJSON is the checksum file format whose file is JSON, read by the
+// checksum configuration's expr.
+const FileFormatJSON = "json"
+
+// PackageVersion returns the version of pkg, or an empty string when pkg is nil.
+func PackageVersion(pkg *aqua.Package) string {
+	if pkg == nil {
+		return ""
+	}
+	return pkg.Version
+}
+
+// IsJSON reports whether the checksum configuration reads a JSON checksum file.
+//
+// Such a file may list only some versions, typically the latest, so an asset it
+// doesn't list isn't an error: its checksum is calculated from the asset instead.
+func IsJSON(chk *registry.Checksum) bool {
+	return chk != nil && chk.FileFormat == FileFormatJSON
+}
 
 // showFileContent logs checksum file content for debugging when checksum is not found.
 // If content exceeds 10000 characters, it truncates the output.
@@ -26,6 +55,29 @@ func showFileContent(logger *slog.Logger, content string) {
 // It parses the checksum file according to the provided configuration and returns
 // the checksum value for the given asset name.
 func GetChecksum(logger *slog.Logger, assetName, checksumFileContent string, checksumConfig *registry.Checksum) (string, error) {
+	return GetChecksumOfVersion(logger, assetName, checksumFileContent, checksumConfig, "")
+}
+
+// GetChecksumOfVersion is GetChecksum for a package version, which a JSON checksum
+// file's expression is given.
+//
+// A JSON checksum file that doesn't list the asset returns ErrNoChecksumInJSON
+// without logging the file: such a file may list only some versions.
+func GetChecksumOfVersion(logger *slog.Logger, assetName, checksumFileContent string, checksumConfig *registry.Checksum, version string) (string, error) {
+	if IsJSON(checksumConfig) {
+		m, err := parseJSON(checksumFileContent, checksumConfig, version)
+		if err != nil {
+			return "", err
+		}
+		a, ok := FindChecksum(m, assetName)
+		if !ok {
+			return "", ErrNoChecksumInJSON
+		}
+		if err := ValidateChecksum(a, checksumConfig.GetAlgorithm()); err != nil {
+			return "", slogerr.With(err, "asset_name", assetName) //nolint:wrapcheck
+		}
+		return a, nil
+	}
 	m, s, err := ParseChecksumFile(checksumFileContent, checksumConfig)
 	logger = logger.With("checksum_file_format", checksumConfig.FileFormat)
 	if checksumConfig.Pattern != nil {
@@ -72,6 +124,26 @@ func FindChecksum(m map[string]string, assetName string) (string, bool) {
 // It returns a map of asset names to checksums, a single checksum string (for raw format),
 // and any error encountered during parsing.
 func ParseChecksumFile(content string, checksumConfig *registry.Checksum) (map[string]string, string, error) {
+	return ParseChecksumFileOfVersion(content, checksumConfig, "")
+}
+
+// ParseChecksumFileOfVersion is ParseChecksumFile for a package version, which a JSON
+// checksum file's expression is given.
+//
+// A JSON checksum file returns ErrNoChecksumInJSON when it lists nothing for the
+// version. The checksums it returns aren't validated: each is validated when it is
+// looked up for an asset (see ValidateChecksum).
+func ParseChecksumFileOfVersion(content string, checksumConfig *registry.Checksum, version string) (map[string]string, string, error) {
+	if IsJSON(checksumConfig) {
+		m, err := parseJSON(content, checksumConfig, version)
+		if err != nil {
+			return nil, "", err
+		}
+		if len(m) == 0 {
+			return nil, "", ErrNoChecksumInJSON
+		}
+		return m, "", nil
+	}
 	m, s, err := parseChecksumFile(content, checksumConfig)
 	if err != nil {
 		return nil, "", err
@@ -95,6 +167,42 @@ func parseChecksumFile(content string, checksumConfig *registry.Checksum) (map[s
 		return parseDefault(content)
 	}
 	return nil, "", errUnknownChecksumFileFormat
+}
+
+// parseJSON reads a JSON checksum file with the configuration's expression.
+func parseJSON(content string, checksumConfig *registry.Checksum, version string) (map[string]string, error) {
+	if checksumConfig.Expr == "" {
+		return nil, errChecksumExprIsRequired
+	}
+	var c any
+	if err := json.Unmarshal([]byte(content), &c); err != nil {
+		return nil, fmt.Errorf("parse a checksum file as JSON: %w", err)
+	}
+	m, err := expr.EvaluateChecksum(checksumConfig.Expr, c, version)
+	if err != nil {
+		return nil, fmt.Errorf("read a JSON checksum file with the expression: %w", err)
+	}
+	return m, nil
+}
+
+// checksumLengths is the length of a hex digest of each algorithm.
+var checksumLengths = map[string]int{ //nolint:gochecknoglobals
+	"md5":    hex.EncodedLen(md5.Size),
+	"sha1":   hex.EncodedLen(sha1.Size),
+	"sha256": hex.EncodedLen(sha256.Size),
+	"sha512": hex.EncodedLen(sha512.Size),
+}
+
+// ValidateChecksum returns an error unless chksum is a hex digest of the algorithm's
+// length. An algorithm this doesn't know is checked for hex alone.
+func ValidateChecksum(chksum, algorithm string) error {
+	if _, err := hex.DecodeString(chksum); err != nil || chksum == "" {
+		return slogerr.With(errChecksumIsNotHex, "checksum", chksum, "algorithm", algorithm) //nolint:wrapcheck
+	}
+	if n, ok := checksumLengths[algorithm]; ok && len(chksum) != n {
+		return slogerr.With(errChecksumLength, "checksum", chksum, "algorithm", algorithm, "expected_length", n) //nolint:wrapcheck
+	}
+	return nil
 }
 
 // parseDefault parses checksum files in the default format where each line contains
