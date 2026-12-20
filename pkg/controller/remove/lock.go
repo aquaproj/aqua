@@ -67,9 +67,10 @@ func (c *Controller) removeLockedPackages(ctx context.Context, logger *slog.Logg
 }
 
 // lockedPackageInfos reads the definition of every version of the package, and checks the
-// paths of each before any version is removed: the definitions come from registries that
-// aqua.yaml may name without the policy allowing them, and one with an invalid path
-// leaves every version of the package as it is.
+// paths and the file names of each before any version is removed: the definitions come
+// from registries that aqua.yaml may name without the policy allowing them, and one with an
+// invalid path or file name leaves every version of the package as it is. The file names
+// are checked only when links are removed, since only the links' paths are built from them.
 func (c *Controller) lockedPackageInfos(ctx context.Context, logger *slog.Logger, src *lockresolve.Source, pkgName string, targets []*lockedTarget) ([]*registry.PackageInfo, error) {
 	pkgInfos := make([]*registry.PackageInfo, 0, len(targets))
 	for _, t := range targets {
@@ -87,6 +88,14 @@ func (c *Controller) lockedPackageInfos(ctx context.Context, logger *slog.Logger
 		if c.mode.Package {
 			if _, err := pkgInfo.PkgPaths(); err != nil {
 				return nil, fmt.Errorf("get the paths of the package: %w", slogerr.With(err,
+					"package_name", pkgName,
+					"package_version", t.pkg.Version,
+				))
+			}
+		}
+		if c.mode.Link {
+			if err := pkgInfo.ValidateFileNames(); err != nil {
+				return nil, fmt.Errorf("validate the file names of the package: %w", slogerr.With(err,
 					"package_name", pkgName,
 					"package_version", t.pkg.Version,
 				))

@@ -71,6 +71,8 @@ type fakeG2 struct {
 	asked []string
 	// repoOwners overrides the owner of the definition of a version.
 	repoOwners map[string]string
+	// fileNames overrides the name of the file of the definition of a version.
+	fileNames map[string]string
 }
 
 func (g *fakeG2) RefreshDefinitions(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string) (*g2.Resolved, error) {
@@ -84,12 +86,16 @@ func (g *fakeG2) Definitions(_ context.Context, _ *slog.Logger, pkgName, version
 	if o, ok := g.repoOwners[version]; ok {
 		owner = o
 	}
+	fileName := "gh"
+	if n, ok := g.fileNames[version]; ok {
+		fileName = n
+	}
 	for _, env := range [][2]string{{"linux", "amd64"}, {"darwin", "arm64"}} {
 		pkgs = append(pkgs, &lockfile.Package{
 			Name: pkgName, Version: version, OS: env[0], Arch: env[1],
 			Type: "github_release", RepoOwner: owner, RepoName: "cli", Asset: "gh.tar.gz",
 			Checksum: "aaa", ChecksumAlgorithm: "sha256",
-			Files: []*lockfile.File{{Name: "gh"}},
+			Files: []*lockfile.File{{Name: fileName}},
 		})
 	}
 	return &g2.Resolved{Packages: pkgs}, nil
@@ -149,6 +155,12 @@ type harness struct {
 // is found.
 func newHarness(t *testing.T, cfg *aqua.Config, lf *lockfile.LockFile, rt *runtime.Runtime) *harness {
 	t.Helper()
+	return newHarnessWithMode(t, cfg, lf, rt, &config.RemoveMode{Link: true, Package: true})
+}
+
+// newHarnessWithMode is newHarness removing what mode says.
+func newHarnessWithMode(t *testing.T, cfg *aqua.Config, lf *lockfile.LockFile, rt *runtime.Runtime, mode *config.RemoveMode) *harness {
+	t.Helper()
 	rootDir := t.TempDir()
 	for _, p := range []string{
 		filepath.Join(rootDir, "pkgs", "github_release", "github.com", "cli", "cli", "v2.0.0", "gh.tar.gz", "gh"),
@@ -175,7 +187,7 @@ func newHarness(t *testing.T, cfg *aqua.Config, lf *lockfile.LockFile, rt *runti
 		cfg = &aqua.Config{}
 	}
 	h := &harness{rootDir: rootDir, installer: &fakeInstaller{}, g2: &fakeG2{}}
-	h.ctrl = remove.New(&config.Param{RootDir: rootDir}, &config.RemoveMode{Link: true, Package: true}, rt,
+	h.ctrl = remove.New(&config.Param{RootDir: rootDir}, mode, rt,
 		finder, &fakeReader{cfg: cfg}, h.installer, abortingFinder{}, fakeWhich{}, fakeVacuum{}, h.g2)
 	return h
 }
@@ -293,6 +305,55 @@ func TestController_Remove_lockedPackageInvalidPath(t *testing.T) {
 		if _, err := os.Stat(p); err != nil {
 			t.Errorf("%s must be kept: %v", p, err)
 		}
+	}
+}
+
+// A version whose file name is invalid leaves every version of the package as it is, its
+// links included, when links are removed; it is checked before any version is removed.
+func TestController_Remove_lockedPackageInvalidFileName(t *testing.T) {
+	t.Parallel()
+	for name, mode := range map[string]*config.RemoveMode{
+		"link and package": {Link: true, Package: true},
+		"link":             {Link: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			newEntry := ghEntry("v2.1.0")
+			newEntry.Commands = []string{"../gh"}
+			h := newHarnessWithMode(t, ghConfig("v2.0.0", "v2.1.0"), lockFile(ghEntry("v2.0.0"), newEntry), linux(), mode)
+			h.g2.fileNames = map[string]string{"v2.1.0": "../gh"}
+			if err := h.remove(t, &config.Param{Args: []string{"cli/cli"}}); err == nil {
+				t.Fatal("removing a package with an invalid file name should fail")
+			}
+			for _, p := range []string{
+				filepath.Join(h.rootDir, "pkgs", "github_release", "github.com", "cli", "cli", "v2.0.0"),
+				filepath.Join(h.rootDir, "pkgs", "github_release", "github.com", "cli", "cli", "v2.1.0"),
+				filepath.Join(h.rootDir, "bin", "gh"),
+			} {
+				if _, err := os.Stat(p); err != nil {
+					t.Errorf("%s must be kept: %v", p, err)
+				}
+			}
+		})
+	}
+}
+
+// Without removing links, the file names aren't checked, as before: only the links' paths
+// are built from them.
+func TestController_Remove_lockedPackageInvalidFileNamePackageOnly(t *testing.T) {
+	t.Parallel()
+	newEntry := ghEntry("v2.1.0")
+	newEntry.Commands = []string{"../gh"}
+	h := newHarnessWithMode(t, ghConfig("v2.0.0", "v2.1.0"), lockFile(ghEntry("v2.0.0"), newEntry), linux(), &config.RemoveMode{Package: true})
+	h.g2.fileNames = map[string]string{"v2.1.0": "../gh"}
+	if err := h.remove(t, &config.Param{Args: []string{"cli/cli"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(h.rootDir, "pkgs", "github_release", "github.com", "cli", "cli")); !os.IsNotExist(err) {
+		t.Error("every version of cli/cli must be removed")
+	}
+	if _, err := os.Stat(filepath.Join(h.rootDir, "bin", "gh")); err != nil {
+		t.Errorf("the link must be kept: %v", err)
 	}
 }
 
