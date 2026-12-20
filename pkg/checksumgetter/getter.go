@@ -346,7 +346,7 @@ func (g *Getter) dlAndVerifyChecksumFile(ctx context.Context, logger *slog.Logge
 	if err != nil {
 		return nil, fmt.Errorf("verify the checksum file: %w", err)
 	}
-	cs, err := g.getChecksumsFromChecksumFile(pkg, assetNames, checksumID, checksumFileID, strings.TrimSpace(string(b)))
+	cs, err := g.getChecksumsFromChecksumFile(pkg, assetNames, checksumID, checksumFileID, assetName, strings.TrimSpace(string(b)))
 	if err != nil {
 		return nil, err
 	}
@@ -361,7 +361,12 @@ func (g *Getter) dlAndVerifyChecksumFile(ctx context.Context, logger *slog.Logge
 // environments that read it. An environment that reads another checksum file is left
 // to its own: a file names an asset by its file name alone, and environments that
 // download files of the same name from different URLs each have their own file.
-func (g *Getter) getChecksumsFromChecksumFile(pkg *config.Package, assetNames assetIDs, checksumID, checksumFileID, checksumFile string) ([]*checksum.Checksum, error) {
+//
+// Each checksum returned is checked to be a hex digest of the algorithm's length
+// first, so that a broken value, such as what a too broad regular expression
+// captures, isn't recorded. assetName is the asset of the environment the file is
+// read for, which a file of one checksum is about.
+func (g *Getter) getChecksumsFromChecksumFile(pkg *config.Package, assetNames assetIDs, checksumID, checksumFileID, assetName, checksumFile string) ([]*checksum.Checksum, error) {
 	pkgInfo := pkg.PackageInfo
 	m, s, err := checksum.ParseChecksumFileOfVersion(checksumFile, pkgInfo.Checksum, checksum.PackageVersion(pkg.Package))
 	if err != nil {
@@ -373,6 +378,9 @@ func (g *Getter) getChecksumsFromChecksumFile(pkg *config.Package, assetNames as
 		return nil, fmt.Errorf("parse a checksum file: %w", err)
 	}
 	if s != "" {
+		if err := validateChecksum(s, assetName, pkgInfo.Checksum); err != nil {
+			return nil, err
+		}
 		return []*checksum.Checksum{
 			{
 				ID:        checksumID,
@@ -398,16 +406,11 @@ func (g *Getter) getChecksumsFromChecksumFile(pkg *config.Package, assetNames as
 				return nil, fmt.Errorf("validate a checksum in the JSON checksum file: %w", slogerr.With(err, "asset_name", assetName))
 			}
 		}
-		for _, id := range ids {
-			if id.fileID != checksumFileID {
-				continue
-			}
-			arr = append(arr, &checksum.Checksum{
-				ID:        id.id,
-				Checksum:  chksum,
-				Algorithm: pkgInfo.Checksum.GetAlgorithm(),
-			})
+		cs, err := checksumsFromFile(pkgInfo.Checksum, assetName, chksum, ids, checksumFileID, isJSON)
+		if err != nil {
+			return nil, err
 		}
+		arr = append(arr, cs...)
 	}
 	return arr, nil
 }
@@ -649,4 +652,41 @@ func calculateFile(file *download.DownloadedFile, algorithm string) (string, err
 		return "", fmt.Errorf("calculate an asset: %w", err)
 	}
 	return chk, nil
+}
+
+// checksumsFromFile returns the checksums chksum, which the checksum file of
+// checksumFileID gives for assetName, is recorded as: one for each environment that
+// reads the file.
+//
+// Only a value recorded from this file is checked: another environment's file is the
+// one that answers for an asset of that environment. A JSON checksum file's value has
+// been checked already.
+func checksumsFromFile(chk *registry.Checksum, assetName, chksum string, ids []assetID, checksumFileID string, isJSON bool) ([]*checksum.Checksum, error) {
+	cs := make([]*checksum.Checksum, 0, len(ids))
+	for _, id := range ids {
+		if id.fileID != checksumFileID {
+			continue
+		}
+		cs = append(cs, &checksum.Checksum{
+			ID:        id.id,
+			Checksum:  chksum,
+			Algorithm: chk.GetAlgorithm(),
+		})
+	}
+	if len(cs) == 0 || isJSON {
+		return cs, nil
+	}
+	if err := validateChecksum(chksum, assetName, chk); err != nil {
+		return nil, err
+	}
+	return cs, nil
+}
+
+// validateChecksum returns an error unless chksum, the checksum a checksum file gives
+// for assetName, is a hex digest of the algorithm's length.
+func validateChecksum(chksum, assetName string, chk *registry.Checksum) error {
+	if err := checksum.ValidateChecksum(chksum, chk.GetAlgorithm()); err != nil {
+		return fmt.Errorf("validate a checksum in the checksum file: %w", slogerr.With(err, "asset_name", assetName))
+	}
+	return nil
 }

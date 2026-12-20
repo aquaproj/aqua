@@ -93,6 +93,11 @@ The following `file_format` are supported.
 - `raw`
 - `json`
 
+Whatever the format, the checksum aqua takes for an asset must be a hex digest of the length of `algorithm`:
+32 characters for `md5`, 40 for `sha1`, 64 for `sha256`, and 128 for `sha512`, in either case.
+Otherwise aqua fails without recording it, so a broken value, such as what a too broad regular expression captures, doesn't end up in a lock file or `aqua-checksums.json`.
+Only the checksums of the assets aqua looks up are checked: other lines of the file, such as a heading, can hold anything.
+
 `regexp` requires the following attributes.
 
 - `pattern.checksum`:
@@ -132,7 +137,6 @@ The expression is given the following values.
 
 It must return a map of file names to checksums.
 The asset is looked up by its name, and then by the base name of it.
-The checksum must be a hex digest of the length of `algorithm`.
 
 An empty map, or `nil`, means the file has no checksum for the version.
 A file that lists only some versions, like the one above, should return an empty map for a version it doesn't list:

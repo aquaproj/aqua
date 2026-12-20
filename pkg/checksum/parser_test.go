@@ -1,6 +1,8 @@
 package checksum_test
 
 import (
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/aquaproj/aqua/v2/pkg/checksum"
@@ -200,6 +202,114 @@ func TestFindChecksum(t *testing.T) {
 			}
 			if chksum != d.want {
 				t.Fatalf("wanted %s, got %s", d.want, chksum)
+			}
+		})
+	}
+}
+
+// A checksum a checksum file gives for the asset is returned only once it is a hex
+// digest of the algorithm's length, whatever the file format.
+func TestGetChecksumOfVersion(t *testing.T) { //nolint:funlen
+	t.Parallel()
+	sha256Sum := strings.Repeat("a", 64)
+	sha512Sum := strings.Repeat("b", 128)
+	const asset = "tool-linux-amd64.tar.gz"
+	regexpChecksum := &registry.Checksum{
+		Algorithm:  "sha256",
+		FileFormat: "regexp",
+		Pattern: &registry.ChecksumPattern{
+			Checksum: `^(.+)$`,
+			File:     `^\S+\s+(\S+)$`,
+		},
+	}
+	data := []struct {
+		name    string
+		content string
+		chk     *registry.Checksum
+		want    string
+		errMsg  string
+	}{
+		{
+			name:    "default format",
+			content: "SHA256 hashes:\n" + sha256Sum + "  " + asset + "\nbroken  other.tar.gz\n",
+			chk:     &registry.Checksum{Algorithm: "sha256"},
+			want:    sha256Sum,
+		},
+		{
+			name:    "default format: not hex",
+			content: "<html>  " + asset + "\n",
+			chk:     &registry.Checksum{Algorithm: "sha256"},
+			errMsg:  "isn't a hex digest",
+		},
+		{
+			name:    "default format: the length doesn't match the algorithm",
+			content: sha512Sum + "  " + asset + "\n",
+			chk:     &registry.Checksum{Algorithm: "sha256"},
+			errMsg:  "length doesn't match the algorithm",
+		},
+		{
+			name:    "default format: a single checksum",
+			content: sha512Sum + "\n",
+			chk:     &registry.Checksum{Algorithm: "sha512"},
+			want:    sha512Sum,
+		},
+		{
+			name:    "default format: a single value that isn't a checksum",
+			content: "<html></html>\n",
+			chk:     &registry.Checksum{Algorithm: "sha256"},
+			errMsg:  "isn't a hex digest",
+		},
+		{
+			name:    "raw",
+			content: sha256Sum + "\n",
+			chk:     &registry.Checksum{Algorithm: "sha256", FileFormat: "raw"},
+			want:    sha256Sum,
+		},
+		{
+			name:    "raw: not hex",
+			content: sha256Sum + "  " + asset + "\n",
+			chk:     &registry.Checksum{Algorithm: "sha256", FileFormat: "raw"},
+			errMsg:  "isn't a hex digest",
+		},
+		{
+			name:    "regexp",
+			content: sha256Sum + "  " + asset + "\n",
+			chk: &registry.Checksum{
+				Algorithm:  "sha256",
+				FileFormat: "regexp",
+				Pattern: &registry.ChecksumPattern{
+					Checksum: `^([0-9a-f]{64})`,
+					File:     `^\S+\s+(\S+)$`,
+				},
+			},
+			want: sha256Sum,
+		},
+		{
+			name:    "regexp: the capture is too broad",
+			content: sha256Sum + "  " + asset + "\n",
+			chk:     regexpChecksum,
+			errMsg:  "isn't a hex digest",
+		},
+	}
+	logger := slog.New(slog.DiscardHandler)
+	for _, d := range data {
+		t.Run(d.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := checksum.GetChecksumOfVersion(logger, asset, d.content, d.chk, "v1.0.0")
+			if d.errMsg != "" {
+				if err == nil {
+					t.Fatalf("wanted an error, got %q", got)
+				}
+				if !strings.Contains(err.Error(), d.errMsg) {
+					t.Fatalf("wanted an error with %q, got %v", d.errMsg, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != d.want {
+				t.Fatalf("wanted %q, got %q", d.want, got)
 			}
 		})
 	}
