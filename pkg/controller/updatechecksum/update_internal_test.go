@@ -1,6 +1,7 @@
 package updatechecksum
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/aquaproj/aqua/v2/pkg/checksum"
@@ -137,7 +138,7 @@ func TestController_getChecksumsFromChecksumFile_nestedAsset(t *testing.T) {
 	c := &Controller{}
 	const want = "89f744a88dad0e73866d06e79afccd5476152770c70101361566b234b0722101"
 	cs, err := c.getChecksumsFromChecksumFile(pkg,
-		map[string]struct{}{assetName: {}}, wantID,
+		map[string]struct{}{assetName: {}}, wantID, assetName,
 		want+"  tool-linux-amd64\n"+
 			"1182217e827a44e22df22be4b95e5392f52530eaed52da5195b5f026d06f41f4  tool-darwin-arm64\n")
 	if err != nil {
@@ -151,5 +152,84 @@ func TestController_getChecksumsFromChecksumFile_nestedAsset(t *testing.T) {
 	}
 	if cs[0].Checksum != want {
 		t.Fatalf("wanted %q, got %q", want, cs[0].Checksum)
+	}
+}
+
+// A checksum file's checksums are recorded only once each looked up for the package's
+// assets is a hex digest of the algorithm's length. Lines no asset is looked up on can
+// hold anything.
+func TestController_getChecksumsFromChecksumFile_validate(t *testing.T) { //nolint:funlen
+	t.Parallel()
+	rt := &runtime.Runtime{GOOS: "linux", GOARCH: "amd64"}
+	sha256Sum := strings.Repeat("a", 64)
+	sha512Sum := strings.Repeat("b", 128)
+	const (
+		linuxAsset  = "tool-linux-amd64.tar.gz"
+		darwinAsset = "tool-darwin-arm64.tar.gz"
+	)
+	assetNames := map[string]struct{}{linuxAsset: {}, darwinAsset: {}}
+	data := []struct {
+		name       string
+		fileFormat string
+		content    string
+		want       int
+		errMsg     string
+	}{
+		{
+			name:    "default format",
+			content: "SHA256 hashes:\n" + sha256Sum + "  " + linuxAsset + "\n" + sha256Sum + "  " + darwinAsset + "\nbroken  other.tar.gz\n",
+			want:    2,
+		},
+		{
+			name:    "default format: the value of another runtime's asset isn't hex",
+			content: sha256Sum + "  " + linuxAsset + "\n<html>  " + darwinAsset + "\n",
+			errMsg:  "isn't a hex digest",
+		},
+		{
+			name:    "default format: the length doesn't match the algorithm",
+			content: sha512Sum + "  " + linuxAsset + "\n",
+			errMsg:  "length doesn't match the algorithm",
+		},
+		{
+			name:       "raw",
+			fileFormat: "raw",
+			content:    sha256Sum,
+			want:       1,
+		},
+		{
+			name:       "raw: not hex",
+			fileFormat: "raw",
+			content:    sha256Sum + "  " + linuxAsset,
+			errMsg:     "isn't a hex digest",
+		},
+	}
+	for _, d := range data {
+		t.Run(d.name, func(t *testing.T) {
+			t.Parallel()
+			pkg, checksumID := newGitHubReleasePkg(t, "owner", "tool", "v1.0.0", "tool-{{.OS}}-{{.Arch}}.tar.gz", rt)
+			pkg.PackageInfo.Checksum = &registry.Checksum{
+				Type:       "github_release",
+				Asset:      "checksums.txt",
+				Algorithm:  "sha256",
+				FileFormat: d.fileFormat,
+			}
+			c := &Controller{}
+			cs, err := c.getChecksumsFromChecksumFile(pkg, assetNames, checksumID, linuxAsset, d.content)
+			if d.errMsg != "" {
+				if err == nil {
+					t.Fatalf("wanted an error, got %d checksums", len(cs))
+				}
+				if !strings.Contains(err.Error(), d.errMsg) {
+					t.Fatalf("wanted an error with %q, got %v", d.errMsg, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(cs) != d.want {
+				t.Fatalf("wanted %d checksums, got %d", d.want, len(cs))
+			}
+		})
 	}
 }

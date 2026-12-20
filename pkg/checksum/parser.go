@@ -1,6 +1,11 @@
 package checksum
 
 import (
+	"crypto/md5"  //nolint:gosec
+	"crypto/sha1" //nolint:gosec
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -9,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/aquaproj/aqua/v2/pkg/config/registry"
+	"github.com/suzuki-shunsuke/slog-error/slogerr"
 )
 
 // showFileContent logs checksum file content for debugging when checksum is not found.
@@ -42,13 +48,23 @@ func GetChecksum(logger *slog.Logger, assetName, checksumFileContent string, che
 		return "", fmt.Errorf("parse a checksum file: %w", err)
 	}
 	if s != "" {
-		return s, nil
+		return validateFound(s, assetName, checksumConfig)
 	}
 	if a, ok := FindChecksum(m, assetName); ok {
-		return a, nil
+		return validateFound(a, assetName, checksumConfig)
 	}
 	showFileContent(logger, checksumFileContent)
 	return "", ErrNoChecksumIsFound
+}
+
+// validateFound returns the checksum a checksum file gives for the asset, once it is a
+// hex digest of the algorithm's length. Only the value looked up is checked: a line the
+// asset isn't on, such as a heading, can hold anything.
+func validateFound(chksum, assetName string, checksumConfig *registry.Checksum) (string, error) {
+	if err := ValidateChecksum(chksum, checksumConfig.GetAlgorithm()); err != nil {
+		return "", slogerr.With(err, "asset_name", assetName) //nolint:wrapcheck
+	}
+	return chksum, nil
 }
 
 // FindChecksum is the checksum one parsed checksum file gives for one asset.
@@ -71,6 +87,9 @@ func FindChecksum(m map[string]string, assetName string) (string, bool) {
 // ParseChecksumFile parses checksum file content according to the provided configuration.
 // It returns a map of asset names to checksums, a single checksum string (for raw format),
 // and any error encountered during parsing.
+//
+// The checksums it returns aren't validated: a line no asset is looked up on can hold
+// anything. Each is validated when it is looked up for an asset (see ValidateChecksum).
 func ParseChecksumFile(content string, checksumConfig *registry.Checksum) (map[string]string, string, error) {
 	m, s, err := parseChecksumFile(content, checksumConfig)
 	if err != nil {
@@ -95,6 +114,26 @@ func parseChecksumFile(content string, checksumConfig *registry.Checksum) (map[s
 		return parseDefault(content)
 	}
 	return nil, "", errUnknownChecksumFileFormat
+}
+
+// checksumLengths is the length of a hex digest of each algorithm.
+var checksumLengths = map[string]int{ //nolint:gochecknoglobals
+	"md5":    hex.EncodedLen(md5.Size),
+	"sha1":   hex.EncodedLen(sha1.Size),
+	"sha256": hex.EncodedLen(sha256.Size),
+	"sha512": hex.EncodedLen(sha512.Size),
+}
+
+// ValidateChecksum returns an error unless chksum is a hex digest of the algorithm's
+// length. An algorithm this doesn't know is checked for hex alone.
+func ValidateChecksum(chksum, algorithm string) error {
+	if _, err := hex.DecodeString(chksum); err != nil || chksum == "" {
+		return slogerr.With(errChecksumIsNotHex, "checksum", chksum, "algorithm", algorithm) //nolint:wrapcheck
+	}
+	if n, ok := checksumLengths[algorithm]; ok && len(chksum) != n {
+		return slogerr.With(errChecksumLength, "checksum", chksum, "algorithm", algorithm, "expected_length", n) //nolint:wrapcheck
+	}
+	return nil
 }
 
 // parseDefault parses checksum files in the default format where each line contains

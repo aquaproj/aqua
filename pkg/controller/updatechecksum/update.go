@@ -350,21 +350,30 @@ func (c *Controller) dlAndVerifyChecksumFile(ctx context.Context, logger *slog.L
 	if err := c.checksumFileVerifier.VerifyChecksumFileContent(ctx, logger, pkg, assetName, b); err != nil {
 		return nil, fmt.Errorf("verify the checksum file: %w", err)
 	}
-	return c.getChecksumsFromChecksumFile(pkg, assetNames, checksumID, strings.TrimSpace(string(b)))
+	return c.getChecksumsFromChecksumFile(pkg, assetNames, checksumID, assetName, strings.TrimSpace(string(b)))
 }
 
-func (c *Controller) getChecksumsFromChecksumFile(pkg *config.Package, assetNames map[string]struct{}, checksumID string, checksumFile string) ([]*checksum.Checksum, error) {
+// getChecksumsFromChecksumFile returns the checksums a checksum file gives for the
+// package's assets. Each is checked to be a hex digest of the algorithm's length before
+// it is returned, so nothing of a file giving a broken value is recorded. Lines no asset
+// is looked up on aren't checked. fileAssetName is the asset of the runtime the file was
+// downloaded for, which a file of a single checksum gives.
+func (c *Controller) getChecksumsFromChecksumFile(pkg *config.Package, assetNames map[string]struct{}, checksumID, fileAssetName, checksumFile string) ([]*checksum.Checksum, error) {
 	pkgInfo := pkg.PackageInfo
+	algorithm := pkgInfo.Checksum.GetAlgorithm()
 	m, s, err := checksum.ParseChecksumFile(checksumFile, pkgInfo.Checksum)
 	if err != nil {
 		return nil, fmt.Errorf("parse a checksum file: %w", err)
 	}
 	if s != "" {
+		if err := checksum.ValidateChecksum(s, algorithm); err != nil {
+			return nil, fmt.Errorf("validate a checksum in the checksum file: %w", slogerr.With(err, "asset_name", fileAssetName))
+		}
 		return []*checksum.Checksum{
 			{
 				ID:        checksumID,
 				Checksum:  s,
-				Algorithm: pkgInfo.Checksum.GetAlgorithm(),
+				Algorithm: algorithm,
 			},
 		}, nil
 	}
@@ -377,6 +386,9 @@ func (c *Controller) getChecksumsFromChecksumFile(pkg *config.Package, assetName
 		if !ok {
 			continue
 		}
+		if err := checksum.ValidateChecksum(chksum, algorithm); err != nil {
+			return nil, fmt.Errorf("validate a checksum in the checksum file: %w", slogerr.With(err, "asset_name", assetName))
+		}
 		checksumID, err := pkg.ChecksumIDFromAsset(assetName)
 		if err != nil {
 			return nil, fmt.Errorf("get a checksum id from asset: %w", err)
@@ -384,7 +396,7 @@ func (c *Controller) getChecksumsFromChecksumFile(pkg *config.Package, assetName
 		arr = append(arr, &checksum.Checksum{
 			ID:        checksumID,
 			Checksum:  chksum,
-			Algorithm: pkgInfo.Checksum.GetAlgorithm(),
+			Algorithm: algorithm,
 		})
 	}
 	return arr, nil
