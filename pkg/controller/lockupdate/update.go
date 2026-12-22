@@ -253,7 +253,7 @@ func prune(logger *slog.Logger, lf *lockfile.LockFile, cfg *aqua.Config, args *A
 	return pruned
 }
 
-func (c *Controller) updatePackage(ctx context.Context, logger *slog.Logger, lf *lockfile.LockFile, rgsts *lockresolve.Registries, pkg *aqua.Package, stale map[string]struct{}, args *Args) (bool, error) {
+func (c *Controller) updatePackage(ctx context.Context, logger *slog.Logger, lf *lockfile.LockFile, rgsts *lockresolve.Registries, pkg *aqua.Package, stale map[string]struct{}, args *Args) (bool, error) { //nolint:cyclop
 	if !match(args.Packages, pkg) {
 		return false, nil
 	}
@@ -265,6 +265,9 @@ func (c *Controller) updatePackage(ctx context.Context, logger *slog.Logger, lf 
 		return false, nil
 	}
 	if err := aqua.ValidateVersion(pkg.Version); err != nil {
+		return false, err //nolint:wrapcheck
+	}
+	if err := pkg.ValidateVars(); err != nil {
 		return false, err //nolint:wrapcheck
 	}
 	if _, ok := stale[pkg.Registry]; !ok && !args.Force && lf.Has(pkg.Name, pkg.Version) {

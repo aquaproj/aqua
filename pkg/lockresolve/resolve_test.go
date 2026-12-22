@@ -821,3 +821,22 @@ func TestResolveAndLocked_invalidVersion(t *testing.T) {
 		t.Errorf("aqua-registry-g2 was asked for %v %v, want nothing", g.asked, g.refreshed)
 	}
 }
+
+func TestResolveAndLocked_invalidVars(t *testing.T) {
+	t.Parallel()
+	pkg := standardPkg()
+	pkg.Vars = map[string]any{"foo": "../x"}
+	g := &fakeG2{pkgs: []*lockfile.Package{g2Package("glibc", "gh_linux_amd64.tar.gz", "aaa")}}
+	rgsts := lockresolve.NewRegistries(&fakeInstaller{}, standardConfig(), "aqua.yaml", &lockfile.LockFile{})
+	const msg = "the package variable must not contain '..'"
+	if _, err := lockresolve.Locked(t.Context(), slog.New(slog.DiscardHandler), g, rgsts, pkg, ghEntry()); err == nil || !strings.Contains(err.Error(), msg) {
+		t.Fatalf("Locked must fail on the variable, got %v", err)
+	}
+	// Without the check, a standard package with no aqua-registry-g2 fails with another error.
+	if _, err := lockresolve.Resolve(t.Context(), slog.New(slog.DiscardHandler), nil, rgsts, pkg); err == nil || !strings.Contains(err.Error(), msg) {
+		t.Fatalf("Resolve must fail on the variable, got %v", err)
+	}
+	if len(g.asked) != 0 || len(g.refreshed) != 0 {
+		t.Errorf("aqua-registry-g2 was asked for %v %v, want nothing", g.asked, g.refreshed)
+	}
+}

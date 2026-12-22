@@ -339,6 +339,20 @@ func TestController_Update_invalidVersion(t *testing.T) {
 	}
 }
 
+func TestController_Update_invalidVars(t *testing.T) {
+	t.Parallel()
+	resolver := &fakeResolver{}
+	invalid := pkg("cli/cli", "v2.1.0")
+	invalid.Vars = map[string]any{"foo": "../x"}
+	cfg := &aqua.Config{Packages: []*aqua.Package{invalid, pkg("suzuki-shunsuke/tfcmt", "v4.0.0")}}
+	if _, err := run(t, cfg, resolver, &lockupdate.Args{}); err == nil {
+		t.Fatal("an error must be returned")
+	}
+	if diff := cmp.Diff([]string{"suzuki-shunsuke/tfcmt@v4.0.0"}, resolver.resolved); diff != "" {
+		t.Errorf("the resolved packages are wrong (-want +got):\n%s", diff)
+	}
+}
+
 // A package from a registry other than the standard one has no branch in
 // aqua-registry-g2, so it is resolved from its own registry rather than asked for
 // there.
