@@ -3,9 +3,12 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"path"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	texttemplate "text/template"
 
@@ -207,6 +210,31 @@ func (p *Package) RenderDir(file *registry.File, rt *runtime.Runtime) (string, e
 		"FileName":  file.Name,
 		tmplVars:    pkg.Vars,
 	})
+}
+
+// ValidateVars validates the variables of the package (see aqua.Package.ValidateVars), and
+// can be called after ApplyVars.
+//
+// ApplyVars writes the defaults of the registry into the same map as the values from
+// aqua.yaml, so a value equal to the default is skipped: the registry chose it, and the
+// registry's values aren't what is validated here.
+func (p *Package) ValidateVars() error {
+	defaults := make(map[string]any, len(p.PackageInfo.Vars))
+	for _, v := range p.PackageInfo.Vars {
+		if v.Default != nil {
+			defaults[v.Name] = v.Default
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(p.Package.Vars)) {
+		value := p.Package.Vars[name]
+		if def, ok := defaults[name]; ok && reflect.DeepEqual(def, value) {
+			continue
+		}
+		if err := aqua.ValidateVar(name, value); err != nil {
+			return err //nolint:wrapcheck
+		}
+	}
+	return nil
 }
 
 // ApplyVars applies default values for package variables.
