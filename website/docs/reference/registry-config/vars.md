@@ -52,3 +52,11 @@ packages:
 
 `vars` is a map of variables.
 The key is a variable name and the value is a variable value.
+
+The values must follow the same rule as package versions. A value is rejected if it:
+
+- contains `..`
+- contains `?`, `#`, `%`, `\`, or control characters
+- starts with `-`
+
+Elements of lists and maps are checked too.

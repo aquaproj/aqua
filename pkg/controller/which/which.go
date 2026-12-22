@@ -451,7 +451,7 @@ func (c *Controller) findPkgInfo(ctx context.Context, logger *slog.Logger, cfgFi
 
 // findExecFileFromFile matches the command against one file of the package. locked is the
 // package as the lock file has it, or nil.
-func (c *Controller) findExecFileFromFile(logger *slog.Logger, exeName string, pkg *aqua.Package, pkgInfo *registry.PackageInfo, file *registry.File, locked *installpackage.Target) (*FindResult, bool, error) {
+func (c *Controller) findExecFileFromFile(logger *slog.Logger, exeName string, pkg *aqua.Package, pkgInfo *registry.PackageInfo, file *registry.File, locked *installpackage.Target) (*FindResult, bool, error) { //nolint:cyclop
 	m := matchCommand(file.Name, exeName)
 	for _, alias := range pkg.CommandAliases {
 		if file.Name != alias.Command {
@@ -490,6 +490,12 @@ func (c *Controller) findExecFileFromFile(logger *slog.Logger, exeName string, p
 		// checksum it recorded.
 		findResult.Locked = true
 		findResult.Checksum = locked.Checksum
+	}
+	// The variables come from aqua.yaml too, and are rendered into the same path.
+	if err := findResult.Package.ValidateVars(); err != nil {
+		return nil, false, slogerr.With(err, //nolint:wrapcheck
+			"package_name", pkg.Name,
+			"package_version", pkg.Version)
 	}
 	if err := findResult.Package.ApplyVars(); err != nil {
 		return nil, false, fmt.Errorf("apply package variables: %w", err)

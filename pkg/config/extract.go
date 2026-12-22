@@ -25,7 +25,7 @@ var (
 
 // ListPackagesNotOverride extracts packages from configuration without applying version overrides.
 // It validates package definitions and resolves registry information but skips version constraints.
-func ListPackagesNotOverride(logger *slog.Logger, cfg *aqua.Config, registries map[string]*registry.Config) ([]*Package, bool) {
+func ListPackagesNotOverride(logger *slog.Logger, cfg *aqua.Config, registries map[string]*registry.Config) ([]*Package, bool) { //nolint:cyclop
 	pkgs := make([]*Package, 0, len(cfg.Packages))
 	failed := false
 	// registry -> package name -> pkgInfo
@@ -48,6 +48,11 @@ func ListPackagesNotOverride(logger *slog.Logger, cfg *aqua.Config, registries m
 		)
 		if err := aqua.ValidateVersion(pkg.Version); err != nil {
 			slogerr.WithError(logger, err).Error("ignore a package because the package version is invalid")
+			failed = true
+			continue
+		}
+		if err := pkg.ValidateVars(); err != nil {
+			slogerr.WithError(logger, err).Error("ignore a package because a package variable is invalid")
 			failed = true
 			continue
 		}
@@ -108,6 +113,11 @@ func ListPackages(logger *slog.Logger, cfg *aqua.Config, rt *runtime.Runtime, re
 		)
 		if err := aqua.ValidateVersion(pkg.Version); err != nil {
 			slogerr.WithError(logger, err).Error("ignore a package because the package version is invalid")
+			failed = true
+			continue
+		}
+		if err := pkg.ValidateVars(); err != nil {
+			slogerr.WithError(logger, err).Error("ignore a package because a package variable is invalid")
 			failed = true
 			continue
 		}

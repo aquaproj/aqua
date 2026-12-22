@@ -98,6 +98,11 @@ Whatever the format, the checksum aqua takes for an asset must be a hex digest o
 Otherwise aqua fails without recording it, so a broken value, such as what a too broad regular expression captures, doesn't end up in a lock file or `aqua-checksums.json`.
 Only the checksums of the assets aqua looks up are checked: other lines of the file, such as a heading, can hold anything.
 
+Whatever the format, the checksum aqua takes for an asset must be a hex digest of the length of `algorithm`:
+32 characters for `md5`, 40 for `sha1`, 64 for `sha256`, and 128 for `sha512`, in either case.
+Otherwise aqua fails without recording it, so a broken value, such as what a too broad regular expression captures, doesn't end up in `aqua-checksums.json`.
+Only the checksums of the assets aqua looks up are checked: other lines of the file, such as a heading, can hold anything.
+
 `regexp` requires the following attributes.
 
 - `pattern.checksum`:
