@@ -367,6 +367,12 @@ func (c *Controller) findExecFileFromFile(logger *slog.Logger, exeName string, p
 		},
 		File: file,
 	}
+	// The variables come from aqua.yaml too, and are rendered into the same path.
+	if err := findResult.Package.ValidateVars(); err != nil {
+		return nil, false, slogerr.With(err, //nolint:wrapcheck
+			"package_name", pkg.Name,
+			"package_version", pkg.Version)
+	}
 	if err := findResult.Package.ApplyVars(); err != nil {
 		return nil, false, fmt.Errorf("apply package variables: %w", err)
 	}

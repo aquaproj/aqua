@@ -9,11 +9,15 @@ import (
 	"github.com/aquaproj/aqua/v2/pkg/policy"
 )
 
-func (is *Installer) validatePackage(logger *slog.Logger, param *ParamInstallPackage) error {
+func (is *Installer) validatePackage(logger *slog.Logger, param *ParamInstallPackage) error { //nolint:cyclop
 	pkg := param.Pkg
 	pkgInfo := pkg.PackageInfo
 
 	if err := aqua.ValidateVersion(pkg.Package.Version); err != nil {
+		return fmt.Errorf("invalid package: %w", err)
+	}
+
+	if err := pkg.ValidateVars(); err != nil {
 		return fmt.Errorf("invalid package: %w", err)
 	}
 
