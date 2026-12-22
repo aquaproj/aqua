@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/suzuki-shunsuke/flute/flute"
+	"github.com/suzuki-shunsuke/flute/v2/flute"
 )
 
 func Test_fromURL(t *testing.T) { //nolint:funlen
