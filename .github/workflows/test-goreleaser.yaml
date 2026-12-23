@@ -15,7 +15,7 @@ jobs:
           go-version-file: go.mod
       - uses: aquaproj/aqua-installer@v4.2.1
         with:
-          aqua_version: v2.66.6
+          aqua_version: v2.66.7
       - run: goreleaser check
       # Build is too slow for a test
       # - run: goreleaser release --snapshot
