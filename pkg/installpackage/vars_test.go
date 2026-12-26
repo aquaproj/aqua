@@ -24,6 +24,12 @@ import (
 	"github.com/aquaproj/aqua/v2/pkg/vacuum"
 )
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
 func Test_installer_InstallPackage_vars(t *testing.T) { //nolint:funlen
 	t.Parallel()
 	data := []struct {
@@ -50,17 +56,20 @@ func Test_installer_InstallPackage_vars(t *testing.T) { //nolint:funlen
 		t.Run(d.name, func(t *testing.T) {
 			t.Parallel()
 			requests := &atomic.Int32{}
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			// A test server isn't used: its port would be part of the install path, and
+			// Windows doesn't allow ':' in a file name.
+			client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 				requests.Add(1)
-				_, _ = w.Write([]byte("foo"))
-			}))
-			defer srv.Close()
+				rec := httptest.NewRecorder()
+				_, _ = rec.WriteString("foo")
+				return rec.Result(), nil
+			})}
 			pkg := &config.Package{
 				Package: &aqua.Package{Name: "foo/foo", Registry: regTypeStandard, Version: "v1.0.0", Vars: d.vars},
 				PackageInfo: &registry.PackageInfo{
 					Name:   "foo/foo",
 					Type:   "http",
-					URL:    srv.URL + "/{{.Vars.channel}}/foo",
+					URL:    "https://example.com/{{.Vars.channel}}/foo",
 					Format: "raw",
 					Files:  []*registry.File{{Name: "foo"}},
 					Vars:   []*registry.Var{{Name: "channel", Default: "-stable"}},
@@ -72,7 +81,7 @@ func Test_installer_InstallPackage_vars(t *testing.T) { //nolint:funlen
 			}
 			param := &config.Param{RootDir: t.TempDir()}
 			rt := &runtime.Runtime{GOOS: osLinux, GOARCH: archAmd64}
-			downloader := download.NewDownloader(nil, download.NewHTTPDownloader(logger, srv.Client()))
+			downloader := download.NewDownloader(nil, download.NewHTTPDownloader(logger, client))
 			ctrl := installpackage.New(param, downloader, rt, nil, nil, &checksum.Calculator{}, unarchive.New(nil), &cosign.MockVerifier{}, &slsa.MockVerifier{}, &minisign.MockVerifier{}, &packslip.MockVerifier{}, &ghattestation.MockVerifier{}, &installpackage.MockGoInstallInstaller{}, &installpackage.MockGoBuildInstaller{}, &installpackage.MockCargoPackageInstaller{}, vacuum.NewMock(param.RootDir, nil, nil))
 			err := ctrl.InstallPackage(t.Context(), logger, &installpackage.ParamInstallPackage{Pkg: pkg, DisablePolicy: true})
 			if d.errMsg == "" {
