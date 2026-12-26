@@ -2,6 +2,7 @@ package download
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -62,6 +63,9 @@ func (dl *GitHubContentFileDownloader) downloadGitHubContentFile(ctx context.Con
 			return &domain.GitHubContentFile{
 				ReadCloser: body,
 			}, nil
+		}
+		if param.Public && errors.Is(err, errNotFound) {
+			return nil, fmt.Errorf("download a file from raw.githubusercontent.com: %w", domain.ErrGitHubContentNotFound)
 		}
 	}
 

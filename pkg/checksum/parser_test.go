@@ -207,46 +207,21 @@ func TestFindChecksum(t *testing.T) {
 	}
 }
 
-func TestValidateChecksum(t *testing.T) {
-	t.Parallel()
-	data := []struct {
-		name      string
-		checksum  string
-		algorithm string
-		isErr     bool
-	}{
-		{name: "sha256", checksum: strings.Repeat("a", 64), algorithm: "sha256"},
-		{name: "upper case", checksum: strings.Repeat("A", 64), algorithm: "sha256"},
-		{name: "sha512", checksum: strings.Repeat("0", 128), algorithm: "sha512"},
-		{name: "md5", checksum: strings.Repeat("0", 32), algorithm: "md5"},
-		{name: "sha1", checksum: strings.Repeat("0", 40), algorithm: "sha1"},
-		{name: "unknown algorithm", checksum: "abcd", algorithm: "blake3"},
-		{name: "short", checksum: strings.Repeat("a", 63), algorithm: "sha256", isErr: true},
-		{name: "sha512 recorded as sha256", checksum: strings.Repeat("0", 128), algorithm: "sha256", isErr: true},
-		{name: "not hex", checksum: strings.Repeat("g", 64), algorithm: "sha256", isErr: true},
-		{name: "empty", checksum: "", algorithm: "blake3", isErr: true},
-	}
-	for _, d := range data {
-		t.Run(d.name, func(t *testing.T) {
-			t.Parallel()
-			err := checksum.ValidateChecksum(d.checksum, d.algorithm)
-			if d.isErr && err == nil {
-				t.Fatal("error must be returned")
-			}
-			if !d.isErr && err != nil {
-				t.Fatal(err)
-			}
-		})
-	}
-}
-
 // A checksum a checksum file gives for the asset is returned only once it is a hex
 // digest of the algorithm's length, whatever the file format.
-func TestGetChecksum(t *testing.T) { //nolint:funlen
+func TestGetChecksumOfVersion(t *testing.T) { //nolint:funlen
 	t.Parallel()
 	sha256Sum := strings.Repeat("a", 64)
 	sha512Sum := strings.Repeat("b", 128)
 	const asset = "tool-linux-amd64.tar.gz"
+	regexpChecksum := &registry.Checksum{
+		Algorithm:  "sha256",
+		FileFormat: "regexp",
+		Pattern: &registry.ChecksumPattern{
+			Checksum: `^(.+)$`,
+			File:     `^\S+\s+(\S+)$`,
+		},
+	}
 	data := []struct {
 		name    string
 		content string
@@ -312,22 +287,15 @@ func TestGetChecksum(t *testing.T) { //nolint:funlen
 		{
 			name:    "regexp: the capture is too broad",
 			content: sha256Sum + "  " + asset + "\n",
-			chk: &registry.Checksum{
-				Algorithm:  "sha256",
-				FileFormat: "regexp",
-				Pattern: &registry.ChecksumPattern{
-					Checksum: `^(.+)$`,
-					File:     `^\S+\s+(\S+)$`,
-				},
-			},
-			errMsg: "isn't a hex digest",
+			chk:     regexpChecksum,
+			errMsg:  "isn't a hex digest",
 		},
 	}
 	logger := slog.New(slog.DiscardHandler)
 	for _, d := range data {
 		t.Run(d.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := checksum.GetChecksum(logger, asset, d.content, d.chk)
+			got, err := checksum.GetChecksumOfVersion(logger, asset, d.content, d.chk, "v1.0.0")
 			if d.errMsg != "" {
 				if err == nil {
 					t.Fatalf("wanted an error, got %q", got)

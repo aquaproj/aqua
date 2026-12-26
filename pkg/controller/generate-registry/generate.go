@@ -176,13 +176,13 @@ func (c *Controller) getPackageInfoMain(ctx context.Context, logger *slog.Logger
 	logger.Debug("got assets", "num_of_assets", len(arr))
 	assetNames := make([]string, 0, len(arr))
 	for _, asset := range arr {
-		if excludeAsset(logger, asset.GetName(), cfg) {
+		if excludeAsset(logger, release.GetTagName(), asset.GetName(), cfg) {
 			continue
 		}
 		assetNames = append(assetNames, asset.GetName())
 	}
 
-	c.patchRelease(logger, pkgInfo, pkgName, release.GetTagName(), assetNames)
+	c.patchRelease(logger, cfg, pkgInfo, pkgName, release.GetTagName(), assetNames) //nolint:contextcheck // the asset names are read with archives.Identify, which reads no stream without one
 	return pkgInfo, []string{version}
 }
 
@@ -207,7 +207,7 @@ func getChecksum(checksumNames map[string]struct{}, assetName string) *registry.
 	return nil
 }
 
-func (c *Controller) patchRelease(logger *slog.Logger, pkgInfo *registry.PackageInfo, pkgName, tagName string, assets []string) { //nolint:cyclop
+func (c *Controller) patchRelease(logger *slog.Logger, cfg *Config, pkgInfo *registry.PackageInfo, pkgName, tagName string, assets []string) { //nolint:cyclop
 	if len(assets) == 0 {
 		pkgInfo.NoAsset = true
 		return
@@ -235,7 +235,7 @@ func (c *Controller) patchRelease(logger *slog.Logger, pkgInfo *registry.Package
 			continue
 		}
 		assetNames[assetName] = struct{}{}
-		assetInfo := asset.ParseAssetName(assetName, tagName)
+		assetInfo := asset.ParseAssetName(assetName, tagName, cfg.Spellings)
 		assetInfos = append(assetInfos, assetInfo)
 	}
 	for assetName := range assetNames {
@@ -248,7 +248,7 @@ func (c *Controller) patchRelease(logger *slog.Logger, pkgInfo *registry.Package
 		for checksumName := range checksumNames {
 			chksum := checksum.GetChecksumConfigFromFilename(checksumName, tagName)
 			if chksum != nil {
-				assetInfo := asset.ParseAssetName(checksumName, tagName)
+				assetInfo := asset.ParseAssetName(checksumName, tagName, cfg.Spellings)
 				chksum.Asset = assetInfo.Template
 				chksum.Cosign = checkChecksumCosign(pkgInfo, checksumName, assetNames)
 				pkgInfo.Checksum = chksum
@@ -260,7 +260,7 @@ func (c *Controller) patchRelease(logger *slog.Logger, pkgInfo *registry.Package
 
 	// After the asset template is settled, because whether a provenance is this
 	// package's is decided by comparing what it is named for against it.
-	if p := slsaProvenance(pkgInfo, assets, tagName); p != nil {
+	if p := slsaProvenance(pkgInfo, assets, tagName, cfg.Spellings); p != nil {
 		pkgInfo.SLSAProvenance = p
 	}
 }
@@ -321,7 +321,7 @@ const provenanceSuffix = ".intoto.jsonl"
 //
 // The names are read in order, so a release carrying more than one provenance answers the
 // same way every time. Before, whichever one a map happened to yield first won.
-func slsaProvenance(pkgInfo *registry.PackageInfo, assets []string, tagName string) *registry.SLSAProvenance {
+func slsaProvenance(pkgInfo *registry.PackageInfo, assets []string, tagName string, spellings asset.Spellings) *registry.SLSAProvenance {
 	held := make(map[string]struct{}, len(assets))
 	for _, assetName := range assets {
 		held[assetName] = struct{}{}
@@ -332,7 +332,7 @@ func slsaProvenance(pkgInfo *registry.PackageInfo, assets []string, tagName stri
 		if !ok {
 			continue
 		}
-		if pkgInfo.Asset != "" && asset.ParseAssetName(subject, tagName).Template == pkgInfo.Asset {
+		if pkgInfo.Asset != "" && asset.ParseAssetName(subject, tagName, spellings).Template == pkgInfo.Asset {
 			template := "{{.Asset}}" + provenanceSuffix
 			return &registry.SLSAProvenance{
 				Type:  pkgTypeGitHubRelease,
@@ -345,7 +345,7 @@ func slsaProvenance(pkgInfo *registry.PackageInfo, assets []string, tagName stri
 		if release == nil {
 			release = &registry.SLSAProvenance{
 				Type:  pkgTypeGitHubRelease,
-				Asset: &asset.ParseAssetName(assetName, tagName).Template,
+				Asset: &asset.ParseAssetName(assetName, tagName, spellings).Template,
 			}
 		}
 	}
@@ -363,8 +363,26 @@ func packslipConfig(pkgInfo *registry.PackageInfo) *registry.Packslip {
 	}
 }
 
+// keylessSuffixes are the infixes a release puts between an asset's name and the
+// extension of its keyless signature, certificate or bundle. A release signed both ways
+// tells the two apart by them, and the keyless one is the one a certificate goes with:
+// terraform-linters/tflint v0.43.0 to v0.46.1 publish checksums.txt.sig, a binary OpenPGP
+// signature, beside checksums.txt.keyless.sig and checksums.txt.pem, and the OpenPGP one
+// paired with the certificate fails every verification.
+var keylessSuffixes = []string{"-keyless", ".keyless"} //nolint:gochecknoglobals
+
+// isKeylessSignature says whether a signature's name marks it as keyless.
+func isKeylessSignature(name string) bool {
+	for _, k := range keylessSuffixes {
+		if strings.HasSuffix(name, k+".sig") {
+			return true
+		}
+	}
+	return false
+}
+
 func findSignature(assetNames map[string]struct{}, checksumAssetName string) string {
-	for _, suf := range []string{"-keyless.sig", ".sig"} {
+	for _, suf := range []string{"-keyless.sig", ".keyless.sig", ".sig"} {
 		sig := checksumAssetName + suf
 		if _, ok := assetNames[sig]; ok {
 			return sig
@@ -383,7 +401,7 @@ func findPubKey(assetNames map[string]struct{}) string {
 }
 
 func findCertificate(assetNames map[string]struct{}, checksumAssetName string) string {
-	for _, suf := range []string{"-keyless.pem", ".pem"} {
+	for _, suf := range []string{"-keyless.pem", ".keyless.pem", ".pem"} {
 		cert := checksumAssetName + suf
 		if _, ok := assetNames[cert]; ok {
 			return cert
@@ -392,22 +410,48 @@ func findCertificate(assetNames map[string]struct{}, checksumAssetName string) s
 	return ""
 }
 
+// findCosignBundle returns the bundle beside the asset, if there is one.
+//
+// A keyless bundle is preferred, as a keyless signature and certificate are by
+// findSignature and findCertificate. A release signed both ways publishes the keyless
+// bundle beside one signed with a key that nothing in the release names:
+// sigstore/rekor v1.4.3 has rekor-cli-linux-amd64-keyless.sigstore.json, which holds the
+// certificate, and rekor-cli-linux-amd64.sigstore.json, which holds neither a
+// certificate nor a key.
 func findCosignBundle(assetNames map[string]struct{}, assetName string) string {
-	for _, suf := range []string{".cosign.bundle", ".bundle", ".sigstore", ".sigstore.json"} {
-		bundle := assetName + suf
-		if _, ok := assetNames[bundle]; ok {
-			return bundle
+	for _, prefix := range []string{"-keyless", ".keyless", ""} {
+		for _, suf := range []string{".cosign.bundle", ".bundle", ".sigstore", ".sigstore.json"} {
+			bundle := assetName + prefix + suf
+			if _, ok := assetNames[bundle]; ok {
+				return bundle
+			}
 		}
 	}
 	return ""
 }
 
-func checkChecksumCosign(pkgInfo *registry.PackageInfo, checksumAssetName string, assetNames map[string]struct{}) *registry.Cosign { //nolint:cyclop
+func checkChecksumCosign(pkgInfo *registry.PackageInfo, checksumAssetName string, assetNames map[string]struct{}) *registry.Cosign {
+	return InferCosign(pkgInfo.RepoOwner, pkgInfo.RepoName, checksumAssetName, assetNames)
+}
+
+// InferCosign reads a release's asset list and returns how the named asset is signed
+// with cosign, or nil when nothing there signs it.
+//
+// The signature, certificate, bundle and public key are found by name. The signer
+// can't be read off a release the same way, so the identity is constrained to a
+// workflow in the package's own repository, which is what makes the result a check
+// rather than an acceptance of any signature at all.
+//
+// The asset it is asked about is usually the checksum file, which is what signs a
+// release as a whole. It works for any asset, which is what lets a generator that
+// records one entry per environment ask about each of them.
+func InferCosign(repoOwner, repoName, assetName string, assetNames map[string]struct{}) *registry.Cosign { //nolint:cyclop
 	cosign := &registry.Cosign{
 		Opts: make([]string, 0, 8), //nolint:mnd // we generate max 8 arguments (certificate case)
 	}
 	downloadURL := fmt.Sprintf("https://github.com/%s/%s/releases/download/{{.Version}}/",
-		pkgInfo.RepoOwner, pkgInfo.RepoName)
+		repoOwner, repoName)
+	checksumAssetName := assetName
 
 	var bundleAssetName, certificateAssetName string
 	if bundleAssetName = findCosignBundle(assetNames, checksumAssetName); bundleAssetName != "" {
@@ -426,8 +470,8 @@ func checkChecksumCosign(pkgInfo *registry.PackageInfo, checksumAssetName string
 			flagCertIdentityRegexp,
 			fmt.Sprintf(
 				`^https://github\.com/%s/%s/\.github/workflows/.+\.ya?ml@refs/tags/\Q{{.Version}}\E$`,
-				regexp.QuoteMeta(pkgInfo.RepoOwner),
-				regexp.QuoteMeta(pkgInfo.RepoName),
+				regexp.QuoteMeta(repoOwner),
+				regexp.QuoteMeta(repoName),
 			),
 			flagCertOIDCIssuer,
 			urlOIDCIssuer,
@@ -446,7 +490,7 @@ func checkChecksumCosign(pkgInfo *registry.PackageInfo, checksumAssetName string
 	}
 
 	// If we do not have a certificate and the signature is not keyless, try public key
-	if certificateAssetName == "" && !strings.HasSuffix(signatureAssetName, "-keyless.sig") {
+	if certificateAssetName == "" && !isKeylessSignature(signatureAssetName) {
 		pubKeyAssetName := findPubKey(assetNames)
 		if pubKeyAssetName != "" {
 			cosign.Opts = append(cosign.Opts,

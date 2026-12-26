@@ -60,3 +60,21 @@ The values must follow the same rule as package versions. A value is rejected if
 - starts with `-`
 
 Elements of lists and maps are checked too.
+
+### With a lock file
+
+The variables are part of what identifies a package in `aqua-lock.json`, like its version.
+After changing them, please run `aqua lock update`.
+
+An entry has the variables written in aqua.yaml in its `variants`, and not the default values:
+
+```json
+"variants": {
+  "vars.go_version": "1.22.2"
+}
+```
+
+- Only the entry whose variables are exactly those in aqua.yaml is used. Writing a variable with its default value is different from leaving it out
+- Values must be strings, numbers, or booleans. Lists, maps, and null can't be used
+- Neither the values nor the package version can contain `{`
+- A package of the Standard Registry is read from [aqua-registry-g2](https://github.com/aquaproj/aqua-registry-g2). `aqua lock update` fails if it has no build with the variables

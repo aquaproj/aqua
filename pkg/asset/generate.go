@@ -571,7 +571,7 @@ func normalizeSupportedEnvs(envs registry.SupportedEnvs) []string {
 // ParseAssetName analyzes a release asset name to extract platform, architecture, and format information.
 // It generates templates with placeholders for version, OS, architecture, and format,
 // enabling dynamic asset URL generation for different platforms.
-func ParseAssetName(assetName, version string) *AssetInfo { //nolint:cyclop
+func ParseAssetName(assetName, version string, extra ...Spellings) *AssetInfo { //nolint:cyclop
 	assetInfo := &AssetInfo{
 		Template: strings.Replace(assetName, version, "{{.Version}}", 1),
 	}
@@ -579,8 +579,8 @@ func ParseAssetName(assetName, version string) *AssetInfo { //nolint:cyclop
 		assetInfo.Template = strings.Replace(assetName, strings.TrimPrefix(version, "v"), "{{trimV .Version}}", 1)
 	}
 	lowAssetName := strings.ToLower(assetName)
-	SetOS(assetName, lowAssetName, assetInfo)
-	SetArch(assetName, lowAssetName, assetInfo)
+	SetOS(assetName, lowAssetName, assetInfo, extra...)
+	SetArch(assetName, lowAssetName, assetInfo, extra...)
 	if assetInfo.Arch == "" && assetInfo.OS == osDarwin {
 		if strings.Contains(lowAssetName, "_all") || strings.Contains(lowAssetName, "-all") || strings.Contains(lowAssetName, ".all") {
 			assetInfo.DarwinAll = true
@@ -594,6 +594,9 @@ func ParseAssetName(assetName, version string) *AssetInfo { //nolint:cyclop
 	}
 	assetInfo.Format = getFormat(assetName)
 	if archPackage(lowAssetName) {
+		assetInfo.Score--
+	}
+	if specialBuild(lowAssetName) {
 		assetInfo.Score--
 	}
 	if assetInfo.Format != formatRaw {
@@ -618,4 +621,13 @@ func ParseAssetName(assetName, version string) *AssetInfo { //nolint:cyclop
 // it is all a release has.
 func archPackage(lowAssetName string) bool {
 	return strings.HasSuffix(lowAssetName, ".pkg.tar.zst")
+}
+
+// specialBuild says whether an asset is a build for a particular need, published beside the
+// ordinary one: a FIPS 140 build, such as static-web-server's
+// static-web-server-v2.43.0-x86_64-unknown-linux-gnu-fips.tar.gz, or a debug build, such as
+// EpicGames/lore's lore-v0.13.0-aarch64-apple-darwin-debug.tar.gz. Scored below the
+// ordinary build, it is taken only when it is all a release has.
+func specialBuild(lowAssetName string) bool {
+	return hasWord(lowAssetName, "fips") || hasWord(lowAssetName, "debug")
 }
