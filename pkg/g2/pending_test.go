@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/aquaproj/aqua/v2/pkg/config"
+	"github.com/aquaproj/aqua/v2/pkg/config/aqua"
 	"github.com/aquaproj/aqua/v2/pkg/g2"
 	"github.com/aquaproj/aqua/v2/pkg/lockfile"
 	"github.com/google/go-cmp/cmp"
@@ -149,7 +150,7 @@ func TestClient_Resolve_pendingCache(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c, dl := cachePending(t, at(t, tc.fetched))
-			if _, err := c.Resolve(t.Context(), discardLogger(), "cli/cli", "v2.1.0", nil); err != nil {
+			if _, err := c.Resolve(t.Context(), discardLogger(), &aqua.Package{Name: "cli/cli", Version: "v2.1.0"}, nil); err != nil {
 				t.Fatal(err)
 			}
 			if dl.calls != tc.calls {
@@ -163,13 +164,13 @@ func TestClient_Resolve_pendingCache(t *testing.T) {
 func TestClient_Definitions_pendingCache(t *testing.T) {
 	t.Parallel()
 	c, dl := cachePending(t, at(t, "2026-12-12T00:00:00Z"))
-	if _, err := c.Definitions(t.Context(), discardLogger(), "cli/cli", "v2.1.0", nil); err != nil {
+	if _, err := c.Definitions(t.Context(), discardLogger(), &aqua.Package{Name: "cli/cli", Version: "v2.1.0"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if dl.calls != 0 {
 		t.Errorf("Definitions downloaded %d times, want 0", dl.calls)
 	}
-	if _, err := c.RefreshDefinitions(t.Context(), discardLogger(), "cli/cli", "v2.1.0", nil); err != nil {
+	if _, err := c.RefreshDefinitions(t.Context(), discardLogger(), &aqua.Package{Name: "cli/cli", Version: "v2.1.0"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if dl.calls != 1 {

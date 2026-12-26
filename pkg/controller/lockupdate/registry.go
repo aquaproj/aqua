@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strings"
 
 	"github.com/aquaproj/aqua/v2/pkg/checksum"
@@ -21,11 +22,18 @@ import (
 // one checksum file covers every environment. They come back keyed by the identifier
 // aqua-checksums.json uses, which each entry can compute for itself.
 func (c *Controller) fillChecksums(ctx context.Context, logger *slog.Logger, pkgs []*lockfile.Package, pkg *aqua.Package, pkgInfo *registry.PackageInfo, supportedEnvs []string) error {
+	// The entries were resolved with the defaults of the variables aqua.yaml leaves out,
+	// and the checksums have to be of the same assets. The variables are copied, because
+	// filling in the defaults writes to them.
+	p := *pkg
+	p.Vars = maps.Clone(pkg.Vars)
+	cfgPkg := &config.Package{Package: &p, PackageInfo: pkgInfo}
+	if err := cfgPkg.ApplyVars(); err != nil {
+		return fmt.Errorf("apply the package variables: %w", err)
+	}
+
 	checksums := checksum.New()
-	if err := c.checksumGetter.GetVerified(ctx, logger, checksums, &config.Package{
-		Package:     pkg,
-		PackageInfo: pkgInfo,
-	}, supportedEnvs); err != nil {
+	if err := c.checksumGetter.GetVerified(ctx, logger, checksums, cfgPkg, supportedEnvs); err != nil {
 		return err //nolint:wrapcheck
 	}
 

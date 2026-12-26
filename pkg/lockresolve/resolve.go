@@ -59,7 +59,7 @@ const commitUnavailableHint = `if the commit of the registry in the lock file is
 // lock update command. It says when the configuration asks for a package by a name the
 // registry no longer uses.
 type Resolver interface {
-	Resolve(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string) (*g2.Resolved, error)
+	Resolve(ctx context.Context, logger *slog.Logger, pkg *aqua.Package, supportedEnvs []string) (*g2.Resolved, error)
 }
 
 // G2 reads the definitions of a package of the standard registry from aqua-registry-g2,
@@ -69,8 +69,8 @@ type Resolver interface {
 // RefreshDefinitions reads them without the cached copy, for when the cached copy lacks
 // the entry the lock file has.
 type G2 interface {
-	Definitions(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string) (*g2.Resolved, error)
-	RefreshDefinitions(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string) (*g2.Resolved, error)
+	Definitions(ctx context.Context, logger *slog.Logger, pkg *aqua.Package, supportedEnvs []string) (*g2.Resolved, error)
+	RefreshDefinitions(ctx context.Context, logger *slog.Logger, pkg *aqua.Package, supportedEnvs []string) (*g2.Resolved, error)
 }
 
 // RegistryInstaller installs one registry a configuration declares. It uses the registry
@@ -405,7 +405,7 @@ func Resolve(ctx context.Context, logger *slog.Logger, g2 Resolver, rgsts *Regis
 	return resolveWith(ctx, logger, fetch, rgsts, pkg)
 }
 
-type fetchFunc func(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string) (*g2.Resolved, error)
+type fetchFunc func(ctx context.Context, logger *slog.Logger, pkg *aqua.Package, supportedEnvs []string) (*g2.Resolved, error)
 
 func resolveWith(ctx context.Context, logger *slog.Logger, fetch fetchFunc, rgsts *Registries, pkg *aqua.Package) (*Definitions, error) {
 	// The version comes from aqua.yaml, which may not be trusted. It is joined into
@@ -422,12 +422,17 @@ func resolveWith(ctx context.Context, logger *slog.Logger, fetch fetchFunc, rgst
 			"package_name", pkg.Name,
 			"package_version", pkg.Version)
 	}
+	// What is resolved is rendered again when it is installed, so a value that a template
+	// could expand is refused before anything is rendered.
+	if _, err := lockfile.NewKey(pkg); err != nil {
+		return nil, err //nolint:wrapcheck
+	}
 	if IsStandard(rgsts.Config().Registries[pkg.Registry]) {
 		if fetch == nil {
 			return nil, errNoG2
 		}
 		supportedEnvs := supportedEnvsOf(rgsts.Config())
-		resolved, err := fetch(ctx, logger, pkg.Name, pkg.Version, supportedEnvs)
+		resolved, err := fetch(ctx, logger, pkg, supportedEnvs)
 		if err != nil {
 			return nil, err
 		}
@@ -487,6 +492,7 @@ func fromRegistry(ctx context.Context, logger *slog.Logger, rgsts *Registries, p
 	pkgs, err := resolve.Resolve(logger, &resolve.Param{
 		PkgName:       pkg.Name,
 		Version:       pkg.Version,
+		Vars:          pkg.Vars,
 		PkgInfo:       pkgInfo,
 		SupportedEnvs: supportedEnvs,
 	})

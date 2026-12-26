@@ -34,7 +34,7 @@ type ConfigReader interface {
 // template when it serves one, expanded for supportedEnvs. A package from any other
 // registry has no branch there and is resolved from its registry instead.
 type Resolver interface {
-	Resolve(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string) (*g2.Resolved, error)
+	Resolve(ctx context.Context, logger *slog.Logger, pkg *aqua.Package, supportedEnvs []string) (*g2.Resolved, error)
 }
 
 // ChecksumGetter reads the checksum of every environment a package supports, after

@@ -74,60 +74,55 @@ func variantKey(pkg *Entry) string {
 	return b.String()
 }
 
-// Has reports whether the lock file holds the package at that version.
+// Has reports whether the lock file holds the package.
 //
 // It answers for the package as a whole rather than for one environment: a lock
 // file carries every environment a package supports, so a version that is present
 // at all is present for all of them.
-func (lf *LockFile) Has(name, version string) bool {
-	for _, pkg := range lf.Packages {
-		if pkg.Name == name && pkg.Version == version {
-			return true
-		}
-	}
-	return false
+func (lf *LockFile) Has(key *Key) bool {
+	return slices.ContainsFunc(lf.Packages, key.Match)
 }
 
 // Retain drops the entries a predicate doesn't declare, and reports how many went.
 //
 // What a lock file is for is the packages a configuration asks for, so an entry for one
 // it no longer asks for answers a question nobody puts. Nothing looks one up -- a lookup
-// is by name and version -- so what it costs is the file saying more than it means.
-func (lf *LockFile) Retain(declared func(name, version string) bool) int {
+// is by Key -- so what it costs is the file saying more than it means.
+func (lf *LockFile) Retain(declared func(e *Entry) bool) int {
 	before := len(lf.Packages)
 	lf.Packages = slices.DeleteFunc(lf.Packages, func(pkg *Entry) bool {
 		// A null entry is nothing a configuration asks for either, and it is the one
 		// thing in the file that can't be looked up at all.
-		return pkg == nil || !declared(pkg.Name, pkg.Version)
+		return pkg == nil || !declared(pkg)
 	})
 	return before - len(lf.Packages)
 }
 
-// Remove drops every entry of the package at that version.
-func (lf *LockFile) Remove(name, version string) {
+// Remove drops every entry of the package.
+func (lf *LockFile) Remove(key *Key) {
 	lf.Packages = slices.DeleteFunc(lf.Packages, func(pkg *Entry) bool {
-		return pkg.Name == name && pkg.Version == version
+		return key.Match(pkg)
 	})
 }
 
-// Entries returns the entries of the package at that version.
-func (lf *LockFile) Entries(name, version string) []*Entry {
+// Entries returns the entries of the package.
+func (lf *LockFile) Entries(key *Key) []*Entry {
 	var entries []*Entry
 	for _, pkg := range lf.Packages {
-		if pkg.Name == name && pkg.Version == version {
+		if key.Match(pkg) {
 			entries = append(entries, pkg)
 		}
 	}
 	return entries
 }
 
-// Replace replaces the entries of the package at that version with entries, and says
+// Replace replaces the entries of the package with entries, and says
 // whether that changed what the file says.
-func (lf *LockFile) Replace(name, version string, entries []*Entry) bool {
-	if sameEntries(lf.Entries(name, version), entries) {
+func (lf *LockFile) Replace(key *Key, entries []*Entry) bool {
+	if sameEntries(lf.Entries(key), entries) {
 		return false
 	}
-	lf.Remove(name, version)
+	lf.Remove(key)
 	lf.Packages = append(lf.Packages, entries...)
 	return true
 }

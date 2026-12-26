@@ -6,11 +6,15 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
+	"strings"
 
+	"github.com/aquaproj/aqua/v2/pkg/config/aqua"
 	"github.com/aquaproj/aqua/v2/pkg/config/registry"
 	"github.com/aquaproj/aqua/v2/pkg/domain"
 	"github.com/aquaproj/aqua/v2/pkg/lockfile"
 	"github.com/aquaproj/aqua/v2/pkg/resolve"
+	"github.com/suzuki-shunsuke/slog-error/slogerr"
 )
 
 // RegistryType is the registry type recorded in a lock entry resolved from g2.
@@ -159,16 +163,16 @@ type Resolved struct {
 //
 // The template is read from the registry every time rather than from the cache: its
 // definition can be fixed after it is written, and what is locked is what it says now.
-func (c *Client) Resolve(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string) (*Resolved, error) {
+func (c *Client) Resolve(ctx context.Context, logger *slog.Logger, pkg *aqua.Package, supportedEnvs []string) (*Resolved, error) {
 	// Both names reach the package: the table maps a name a repository used to have to
 	// the one it has now, and both of them to the same id. So resolving is the
 	// fetch's business, and what is left here is saying that the configuration asks for
 	// a name the registry no longer calls it.
-	resolved, err := c.definitions(ctx, logger, pkgName, version, supportedEnvs, readSettled)
+	resolved, err := c.definitions(ctx, logger, pkg, supportedEnvs, readSettled)
 	if err != nil {
 		return nil, err
 	}
-	c.sayRenamed(logger, pkgName, c.cachedNames().Resolve(pkgName))
+	c.sayRenamed(logger, pkg.Name, c.cachedNames().Resolve(pkg.Name))
 	return resolved, nil
 }
 
@@ -182,8 +186,8 @@ func (c *Client) Resolve(ctx context.Context, logger *slog.Logger, pkgName, vers
 // A template cached within TemplateTTL answers without the network, and so does one of any
 // age when the registry can't be read: a package installed already keeps running offline,
 // as a generated one does.
-func (c *Client) Definitions(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string) (*Resolved, error) {
-	return c.definitions(ctx, logger, pkgName, version, supportedEnvs, readCached)
+func (c *Client) Definitions(ctx context.Context, logger *slog.Logger, pkg *aqua.Package, supportedEnvs []string) (*Resolved, error) {
+	return c.definitions(ctx, logger, pkg, supportedEnvs, readCached)
 }
 
 // RefreshDefinitions is Definitions without the cached registry.json and template, for
@@ -193,47 +197,103 @@ func (c *Client) Definitions(ctx context.Context, logger *slog.Logger, pkgName, 
 // was added: the lock update command recorded the new entry from a fresh copy, and the
 // copy cached here was fetched before. Fetching again on the miss rather than after an
 // age keeps exec, which runs on every command, off the network otherwise.
-func (c *Client) RefreshDefinitions(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string) (*Resolved, error) {
-	return c.definitions(ctx, logger, pkgName, version, supportedEnvs, readFresh)
+func (c *Client) RefreshDefinitions(ctx context.Context, logger *slog.Logger, pkg *aqua.Package, supportedEnvs []string) (*Resolved, error) {
+	return c.definitions(ctx, logger, pkg, supportedEnvs, readFresh)
 }
 
-func (c *Client) definitions(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string, mode readMode) (*Resolved, error) {
-	if mode == readCached {
-		if reg := c.cachedRegistry(logger, pkgName, version); reg != nil {
-			return &Resolved{Packages: c.LockPackages(reg, pkgName, version)}, nil
+// definitions reads the definitions of the build the package's variables choose.
+//
+// A generated registry.json has an entry for each value of a variable, and one can be added
+// to a version after it was cached. When the copy read has none for the variables, it is
+// read once more without the cache.
+func (c *Client) definitions(ctx context.Context, logger *slog.Logger, pkg *aqua.Package, supportedEnvs []string, mode readMode) (*Resolved, error) {
+	key, err := lockfile.NewKey(pkg)
+	if err != nil {
+		return nil, err //nolint:wrapcheck
+	}
+	all, err := c.allDefinitions(ctx, logger, pkg, supportedEnvs, mode)
+	if err != nil {
+		return nil, err
+	}
+	resolved := selectByVars(all, key)
+	if len(resolved.Packages) == 0 && mode != readFresh {
+		logger.Debug("the registry.json has no build with the package's variables, so it is read again")
+		all, err = c.allDefinitions(ctx, logger, pkg, supportedEnvs, readFresh)
+		if err != nil {
+			return nil, err
 		}
-		if tmpl := c.cachedTemplate(pkgName, TemplateTTL); tmpl != nil {
-			return c.expand(logger, tmpl, pkgName, version, supportedEnvs)
+		resolved = selectByVars(all, key)
+	}
+	if len(resolved.Packages) == 0 {
+		return nil, slogerr.With(ErrNoVars, //nolint:wrapcheck
+			"vars", key.Vars(),
+			"available_vars", availableVars(all.Packages),
+		)
+	}
+	return resolved, nil
+}
+
+// selectByVars keeps the definitions of the build the key's variables choose. Those expanded
+// from a template were expanded with the variables already, and all of them are kept.
+func selectByVars(resolved *Resolved, key *lockfile.Key) *Resolved {
+	pkgs := make([]*lockfile.Package, 0, len(resolved.Packages))
+	for _, pkg := range resolved.Packages {
+		if key.MatchVars(pkg.Variants) {
+			pkgs = append(pkgs, pkg)
 		}
 	}
-	reg, err := c.get(ctx, logger, pkgName, version, mode)
+	return &Resolved{Packages: pkgs, PkgInfo: resolved.PkgInfo}
+}
+
+// availableVars lists the variables the registry has a build with, for a message.
+func availableVars(pkgs []*lockfile.Package) string {
+	vars := make([]string, len(pkgs))
+	for i, pkg := range pkgs {
+		vars[i] = lockfile.DescribeVars(pkg.Variants)
+	}
+	slices.Sort(vars)
+	return strings.Join(slices.Compact(vars), " ")
+}
+
+// allDefinitions reads the definitions of the version. Those of a generated registry.json
+// are for every value of the package's variables.
+func (c *Client) allDefinitions(ctx context.Context, logger *slog.Logger, pkg *aqua.Package, supportedEnvs []string, mode readMode) (*Resolved, error) {
+	if mode == readCached {
+		if reg := c.cachedRegistry(logger, pkg.Name, pkg.Version); reg != nil {
+			return &Resolved{Packages: c.LockPackages(reg, pkg.Name, pkg.Version)}, nil
+		}
+		if tmpl := c.cachedTemplate(pkg.Name, TemplateTTL); tmpl != nil {
+			return c.expand(logger, tmpl, pkg, supportedEnvs)
+		}
+	}
+	reg, err := c.get(ctx, logger, pkg.Name, pkg.Version, mode)
 	if err == nil {
 		// The entry is named the way aqua.yaml asked for it, not the way the registry
 		// holds it. That name is what ties the entry to the configuration, so install
 		// and exec find it without resolving anything -- which is what keeps the table
 		// off the path that runs on every command.
-		return &Resolved{Packages: c.LockPackages(reg, pkgName, version)}, nil
+		return &Resolved{Packages: c.LockPackages(reg, pkg.Name, pkg.Version)}, nil
 	}
 	if !errors.Is(err, domain.ErrGitHubContentNotFound) {
-		return c.fallBack(logger, pkgName, version, supportedEnvs, mode, err)
+		return c.fallBack(logger, pkg, supportedEnvs, mode, err)
 	}
-	tmpl, tmplErr := c.fetchTemplate(ctx, logger, pkgName)
+	tmpl, tmplErr := c.fetchTemplate(ctx, logger, pkg.Name)
 	if tmplErr == nil {
-		return c.expand(logger, tmpl, pkgName, version, supportedEnvs)
+		return c.expand(logger, tmpl, pkg, supportedEnvs)
 	}
 	if errors.Is(tmplErr, domain.ErrGitHubContentNotFound) {
 		return nil, fmt.Errorf("%w: %w", ErrNoTemplate, err)
 	}
-	return c.fallBack(logger, pkgName, version, supportedEnvs, mode, tmplErr)
+	return c.fallBack(logger, pkg, supportedEnvs, mode, tmplErr)
 }
 
 // fallBack answers from a cached template of any age when the registry couldn't be read,
 // for install and exec. The lock update command fails instead: what it records has to be
 // what the registry says now.
-func (c *Client) fallBack(logger *slog.Logger, pkgName, version string, supportedEnvs []string, mode readMode, err error) (*Resolved, error) {
+func (c *Client) fallBack(logger *slog.Logger, pkg *aqua.Package, supportedEnvs []string, mode readMode, err error) (*Resolved, error) {
 	if mode != readSettled {
-		if tmpl := c.staleTemplate(logger, pkgName); tmpl != nil {
-			return c.expand(logger, tmpl, pkgName, version, supportedEnvs)
+		if tmpl := c.staleTemplate(logger, pkg.Name); tmpl != nil {
+			return c.expand(logger, tmpl, pkg, supportedEnvs)
 		}
 	}
 	return nil, err
@@ -249,22 +309,23 @@ func (c *Client) cachedRegistry(logger *slog.Logger, pkgName, version string) *R
 
 // expand resolves a template for one version, for every environment in supportedEnvs (every
 // environment the definition supports when it is empty).
-func (c *Client) expand(logger *slog.Logger, tmpl *Config, pkgName, version string, supportedEnvs []string) (*Resolved, error) {
-	versioned, err := tmpl.Versioned(logger, version)
+func (c *Client) expand(logger *slog.Logger, tmpl *Config, pkg *aqua.Package, supportedEnvs []string) (*Resolved, error) {
+	versioned, err := tmpl.Versioned(logger, pkg.Version)
 	if err != nil {
 		return nil, fmt.Errorf("apply version_overrides to the template: %w", err)
 	}
 	pkgs, err := resolve.Resolve(logger, &resolve.Param{
-		PkgName:       pkgName,
-		Version:       version,
+		PkgName:       pkg.Name,
+		Version:       pkg.Version,
+		Vars:          pkg.Vars,
 		PkgInfo:       versioned,
 		SupportedEnvs: supportedEnvs,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("expand the template: %w", err)
 	}
-	for _, pkg := range pkgs {
-		pkg.Registry = &lockfile.Registry{
+	for _, p := range pkgs {
+		p.Registry = &lockfile.Registry{
 			Type:      RegistryType,
 			RepoOwner: c.repoOwner,
 			RepoName:  c.repoName,

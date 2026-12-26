@@ -22,8 +22,8 @@ type registryResolver struct {
 	resolved []string
 }
 
-func (r *registryResolver) Resolve(_ context.Context, _ *slog.Logger, pkgName, version string, _ []string) (*g2.Resolved, error) {
-	r.resolved = append(r.resolved, pkgName+"@"+version)
+func (r *registryResolver) Resolve(_ context.Context, _ *slog.Logger, aquaPkg *aqua.Package, _ []string) (*g2.Resolved, error) {
+	r.resolved = append(r.resolved, aquaPkg.Name+"@"+aquaPkg.Version)
 	return &g2.Resolved{Packages: r.pkgs}, nil
 }
 

@@ -345,20 +345,27 @@ func (c *Controller) packageInfo(ctx context.Context, logger *slog.Logger, cfgFi
 		pkgInfo, err := c.findPkgInfo(ctx, logger, cfgFilePath, cfg, rCache, rgPaths, registries, pkg, checksums)
 		return pkgInfo, nil, err
 	}
-	entry := lk.lf.Find(pkg.Name, pkg.Version, c.runtime)
+	// A package whose key can't be made can't be in the lock file, and stops the search as
+	// one missing from it does.
+	key, err := lockfile.NewKey(pkg)
+	if err != nil {
+		return nil, nil, err //nolint:wrapcheck
+	}
+	entry := lk.lf.Find(key, c.runtime)
 	if entry == nil {
 		// Entries for the package but none for this machine means it has no build
 		// here, which is what supported_envs says and what aqua passes over: the
 		// command simply isn't provided, and the search moves on. No entries at all
 		// means the lock file doesn't know the package, which is a file to bring up
 		// to date.
-		if lk.lf.Has(pkg.Name, pkg.Version) {
+		if lk.lf.Has(key) {
 			logger.Debug("the package isn't supported on this environment")
 			return nil, nil, nil
 		}
 		return nil, nil, slogerr.With(errNotInLockFile, //nolint:wrapcheck
 			"package_name", pkg.Name,
 			"package_version", pkg.Version,
+			"vars", key.Vars(),
 		)
 	}
 	if err := entry.CheckCommands(); err != nil {

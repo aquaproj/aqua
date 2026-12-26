@@ -75,24 +75,24 @@ type fakeG2 struct {
 	fileNames map[string]string
 }
 
-func (g *fakeG2) RefreshDefinitions(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string) (*g2.Resolved, error) {
-	return g.Definitions(ctx, logger, pkgName, version, supportedEnvs)
+func (g *fakeG2) RefreshDefinitions(ctx context.Context, logger *slog.Logger, aquaPkg *aqua.Package, supportedEnvs []string) (*g2.Resolved, error) {
+	return g.Definitions(ctx, logger, aquaPkg, supportedEnvs)
 }
 
-func (g *fakeG2) Definitions(_ context.Context, _ *slog.Logger, pkgName, version string, _ []string) (*g2.Resolved, error) {
-	g.asked = append(g.asked, pkgName+"@"+version)
+func (g *fakeG2) Definitions(_ context.Context, _ *slog.Logger, aquaPkg *aqua.Package, _ []string) (*g2.Resolved, error) {
+	g.asked = append(g.asked, aquaPkg.Name+"@"+aquaPkg.Version)
 	pkgs := make([]*lockfile.Package, 0, 2)
 	owner := "cli"
-	if o, ok := g.repoOwners[version]; ok {
+	if o, ok := g.repoOwners[aquaPkg.Version]; ok {
 		owner = o
 	}
 	fileName := "gh"
-	if n, ok := g.fileNames[version]; ok {
+	if n, ok := g.fileNames[aquaPkg.Version]; ok {
 		fileName = n
 	}
 	for _, env := range [][2]string{{"linux", "amd64"}, {"darwin", "arm64"}} {
 		pkgs = append(pkgs, &lockfile.Package{
-			Name: pkgName, Version: version, OS: env[0], Arch: env[1],
+			Name: aquaPkg.Name, Version: aquaPkg.Version, OS: env[0], Arch: env[1],
 			Type: "github_release", RepoOwner: owner, RepoName: "cli", Asset: "gh.tar.gz",
 			Checksum: "aaa", ChecksumAlgorithm: "sha256",
 			Files: []*lockfile.File{{Name: fileName}},
@@ -458,5 +458,21 @@ func TestController_Remove_lockedPackageOnlyPending(t *testing.T) {
 	}
 	if len(h.g2.asked) != 0 || h.installer.installedAll != 0 {
 		t.Errorf("read aqua-registry-g2 for %v and every registry %d times, want nothing read", h.g2.asked, h.installer.installedAll)
+	}
+}
+
+// A variable the lock file can't record fails, rather than having the package looked for
+// among every registry, and removes nothing.
+func TestController_Remove_lockedPackageInvalidVars(t *testing.T) {
+	t.Parallel()
+	cfg := ghConfig("v2.1.0")
+	cfg.Packages[0].Vars = map[string]any{"channel": nil}
+	h := newHarness(t, cfg, lockFile(ghEntry("v2.1.0")), linux())
+	if err := h.remove(t, &config.Param{Args: []string{"cli/cli"}}); err == nil {
+		t.Fatal("an error must be returned")
+	}
+	h.assertKept(t)
+	if h.installer.installedAll != 0 {
+		t.Errorf("every registry was installed %d times, want none", h.installer.installedAll)
 	}
 }
