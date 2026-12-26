@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/aquaproj/aqua/v2/pkg/config"
+	"github.com/aquaproj/aqua/v2/pkg/config/aqua"
 	"github.com/aquaproj/aqua/v2/pkg/config/registry"
 	"github.com/aquaproj/aqua/v2/pkg/domain"
 	"github.com/aquaproj/aqua/v2/pkg/g2"
@@ -163,7 +164,7 @@ func TestClient_Resolve_template(t *testing.T) {
 	t.Parallel()
 	dl := newTemplateDownloader(t)
 	resolved, err := g2.New(dl, nil, "", "").Resolve(t.Context(), discardLogger(),
-		"example/cli", "v2.1.0", []string{"linux/amd64"})
+		&aqua.Package{Name: "example/cli", Version: "v2.1.0"}, []string{"linux/amd64"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +191,7 @@ func TestClient_Resolve_noTemplate(t *testing.T) {
 	t.Parallel()
 	dl := newTemplateDownloader(t)
 	delete(dl.files, g2.PackageDir(templateID)+"/"+g2.TemplateFileName)
-	_, err := g2.New(dl, nil, "", "").Resolve(t.Context(), discardLogger(), "example/cli", "v2.1.0", nil)
+	_, err := g2.New(dl, nil, "", "").Resolve(t.Context(), discardLogger(), &aqua.Package{Name: "example/cli", Version: "v2.1.0"}, nil)
 	if !errors.Is(err, g2.ErrNoTemplate) {
 		t.Fatalf("want ErrNoTemplate, got %v", err)
 	}
@@ -204,7 +205,7 @@ func TestClient_Definitions_cache(t *testing.T) {
 	cache := g2.NewCache(&config.Param{CacheDir: t.TempDir()})
 	logger := discardLogger()
 	if _, err := g2.New(newTemplateDownloader(t), cache, "", "").Resolve(t.Context(), logger,
-		"example/cli", "v2.1.0", nil); err != nil {
+		&aqua.Package{Name: "example/cli", Version: "v2.1.0"}, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -213,7 +214,7 @@ func TestClient_Definitions_cache(t *testing.T) {
 	// Cached the names table as well, so only the files themselves are asked for.
 	client := g2.New(offline, cache, "", "")
 
-	if _, err := client.Definitions(t.Context(), logger, "example/cli", "v2.1.0", nil); err != nil {
+	if _, err := client.Definitions(t.Context(), logger, &aqua.Package{Name: "example/cli", Version: "v2.1.0"}, nil); err != nil {
 		t.Fatalf("a fresh cached template answers: %v", err)
 	}
 	if len(offline.calls) != 0 {
@@ -225,7 +226,7 @@ func TestClient_Definitions_cache(t *testing.T) {
 	if err := os.Chtimes(path, old, old); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.Definitions(t.Context(), logger, "example/cli", "v2.1.0", nil); err != nil {
+	if _, err := client.Definitions(t.Context(), logger, &aqua.Package{Name: "example/cli", Version: "v2.1.0"}, nil); err != nil {
 		t.Fatalf("an old cached template answers offline: %v", err)
 	}
 	stat, err := os.Stat(path)
@@ -236,7 +237,7 @@ func TestClient_Definitions_cache(t *testing.T) {
 		t.Error("the age of the cached template must be reset, so the next run doesn't ask again")
 	}
 
-	if _, err := client.Resolve(t.Context(), logger, "example/cli", "v2.1.0", nil); err == nil {
+	if _, err := client.Resolve(t.Context(), logger, &aqua.Package{Name: "example/cli", Version: "v2.1.0"}, nil); err == nil {
 		t.Error("the lock update command must not lock a cached template it couldn't refresh")
 	}
 }

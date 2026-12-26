@@ -5,7 +5,7 @@ import (
 	"github.com/aquaproj/aqua/v2/pkg/runtime"
 )
 
-// Find returns the entry describing name at version on rt, or nil when the lock file
+// Find returns the entry describing the package on rt, or nil when the lock file
 // has none.
 //
 // Several entries can share an os and arch and differ only by variants, such as a
@@ -21,26 +21,26 @@ import (
 // An entry the registry has no build for yet (see Entry.PendingUntil) is returned only
 // when no other entry can be installed: a static build that is there beats a glibc one
 // that isn't yet. The caller tells it apart with IsPending.
-func (lf *LockFile) Find(name, version string, rt *runtime.Runtime) *Entry {
+func (lf *LockFile) Find(key *Key, rt *runtime.Runtime) *Entry {
 	if lf == nil {
 		return nil
 	}
-	best, static := lf.findBuilt(name, version, rt)
+	best, static := lf.findBuilt(key, rt)
 	if best != nil {
 		return best
 	}
 	if static != nil {
 		return static
 	}
-	return lf.findPending(name, version, rt)
+	return lf.findPending(key, rt)
 }
 
 // findBuilt is the most specific entry the registry has a build for that matches rt, and
 // the first statically linked one, either of them nil when there is none.
-func (lf *LockFile) findBuilt(name, version string, rt *runtime.Runtime) (*Entry, *Entry) {
+func (lf *LockFile) findBuilt(key *Key, rt *runtime.Runtime) (*Entry, *Entry) {
 	var best, static *Entry
 	for _, pkg := range lf.Packages {
-		if !pkg.isFor(name, version, rt) || pkg.IsPending() {
+		if !pkg.isFor(key, rt) || pkg.IsPending() {
 			continue
 		}
 		if static == nil && pkg.isStatic() {
@@ -58,10 +58,10 @@ func (lf *LockFile) findBuilt(name, version string, rt *runtime.Runtime) (*Entry
 
 // findPending is the most specific entry the registry has no build for yet that matches
 // rt, or nil.
-func (lf *LockFile) findPending(name, version string, rt *runtime.Runtime) *Entry {
+func (lf *LockFile) findPending(key *Key, rt *runtime.Runtime) *Entry {
 	var pending *Entry
 	for _, pkg := range lf.Packages {
-		if !pkg.isFor(name, version, rt) || !pkg.IsPending() || !matchVariants(pkg.Variants, rt) {
+		if !pkg.isFor(key, rt) || !pkg.IsPending() || !matchVariants(pkg.Variants, rt) {
 			continue
 		}
 		if pending == nil || len(pkg.Variants) > len(pending.Variants) {
@@ -71,10 +71,10 @@ func (lf *LockFile) findPending(name, version string, rt *runtime.Runtime) *Entr
 	return pending
 }
 
-// isFor says whether the entry describes name at version on rt's os and arch, whatever its
-// variants say.
-func (p *Entry) isFor(name, version string, rt *runtime.Runtime) bool {
-	return p.Name == name && p.Version == version && p.OS == rt.GOOS && p.Arch == rt.GOARCH
+// isFor says whether the entry describes the package on rt's os and arch, whatever its
+// other variants say.
+func (p *Entry) isFor(key *Key, rt *runtime.Runtime) bool {
+	return key.Match(p) && p.OS == rt.GOOS && p.Arch == rt.GOARCH
 }
 
 // isStatic says whether the entry is a build needing no libc, for a machine aqua can tell
@@ -90,6 +90,11 @@ const linkedStatic = "static"
 // selecting on something aqua can't tell is for a machine it can't say it is.
 func supportedVariants(variants map[string]string) bool {
 	for key := range variants {
+		// The package variables are aqua.yaml's rather than the machine's, and
+		// Key.Match has compared them.
+		if isVarVariant(key) {
+			continue
+		}
 		if !registry.IsSupportedVariantKey(key) {
 			return false
 		}
@@ -99,6 +104,9 @@ func supportedVariants(variants map[string]string) bool {
 
 func matchVariants(variants map[string]string, rt *runtime.Runtime) bool {
 	for key, value := range variants {
+		if isVarVariant(key) {
+			continue
+		}
 		// A key aqua doesn't evaluate can't be shown to hold, so the entry is not a
 		// match. Installing it anyway would mean guessing.
 		if !registry.IsSupportedVariantKey(key) {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/aquaproj/aqua/v2/pkg/config/aqua"
 	"github.com/aquaproj/aqua/v2/pkg/lockfile"
 	"github.com/suzuki-shunsuke/slog-error/slogerr"
 )
@@ -118,14 +119,10 @@ func (c *Controller) covered(logger *slog.Logger, t *target, lockFilePath string
 	if lf == nil {
 		return fmt.Errorf("%w: %s", errNoLockFile, lockFilePath)
 	}
-	locked := make(map[string]struct{}, len(lf.Packages))
-	for _, pkg := range lf.Packages {
-		if pkg != nil {
-			locked[pkg.Name+"\t"+pkg.Version] = struct{}{}
-		}
+	missing, err := notLocked(t, lf)
+	if err != nil {
+		return err
 	}
-
-	missing := notLocked(t, locked)
 	if len(missing) == 0 {
 		return nil
 	}
@@ -140,7 +137,7 @@ func (c *Controller) covered(logger *slog.Logger, t *target, lockFilePath string
 //
 // A package with no version is left out of the answer: nothing can be looked up for it, and
 // the lock file has nothing to say about it either.
-func notLocked(t *target, locked map[string]struct{}) []string {
+func notLocked(t *target, lf *lockfile.LockFile) ([]string, error) {
 	var missing []string
 	for _, pkg := range t.cfg.Packages {
 		if pkg == nil || pkg.Name == "" {
@@ -154,9 +151,13 @@ func notLocked(t *target, locked map[string]struct{}) []string {
 				continue
 			}
 		}
-		if _, ok := locked[name+"\t"+version]; !ok {
+		key, err := lockfile.NewKey(&aqua.Package{Name: name, Version: version, Vars: pkg.Vars})
+		if err != nil {
+			return nil, err //nolint:wrapcheck
+		}
+		if !lf.Has(key) {
 			missing = append(missing, name+"@"+version)
 		}
 	}
-	return missing
+	return missing, nil
 }

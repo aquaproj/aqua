@@ -65,16 +65,16 @@ func TestHasAndRemove(t *testing.T) {
 		{Name: "cli/cli", Version: "v2.1.0", OS: "darwin", Arch: "arm64"},
 		{Name: "cli/cli", Version: "v2.2.0", OS: "linux", Arch: "amd64"},
 	}}
-	if !lf.Has("cli/cli", "v2.1.0") {
+	if !lf.Has(newKey(t, "cli/cli", "v2.1.0", nil)) {
 		t.Error("the version is in the file")
 	}
-	if lf.Has("cli/cli", "v9.9.9") {
+	if lf.Has(newKey(t, "cli/cli", "v9.9.9", nil)) {
 		t.Error("the version isn't in the file")
 	}
 	// Removing a version drops every environment of it, since a version is present
 	// for all of them or none.
-	lf.Remove("cli/cli", "v2.1.0")
-	if lf.Has("cli/cli", "v2.1.0") {
+	lf.Remove(newKey(t, "cli/cli", "v2.1.0", nil))
+	if lf.Has(newKey(t, "cli/cli", "v2.1.0", nil)) {
 		t.Error("the version should be gone")
 	}
 	if len(lf.Packages) != 1 {
@@ -144,8 +144,8 @@ func TestLockFile_Retain(t *testing.T) {
 	}}
 	declared := map[string]struct{}{"cli/cli\tv2.1.0": {}}
 
-	got := lf.Retain(func(name, version string) bool {
-		_, ok := declared[name+"\t"+version]
+	got := lf.Retain(func(e *lockfile.Entry) bool {
+		_, ok := declared[e.Name+"\t"+e.Version]
 		return ok
 	})
 	// The two it doesn't ask for, and the null entry, which is the one thing in the file

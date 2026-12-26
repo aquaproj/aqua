@@ -51,7 +51,7 @@ func TestLockFile_Find(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := lf.Find("cli/cli", "v2.1.0", tt.rt)
+			got := lf.Find(newKey(t, "cli/cli", "v2.1.0", nil), tt.rt)
 			if tt.want == "" {
 				if got != nil {
 					t.Fatalf("got %+v, want nothing", got)
@@ -95,7 +95,7 @@ func TestLockFile_Find_static(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := lf.Find("foo/foo", "v1.0.0", tc.rt)
+			got := lf.Find(newKey(t, "foo/foo", "v1.0.0", nil), tc.rt)
 			asset := ""
 			if got != nil {
 				asset = got.Checksum
@@ -114,7 +114,7 @@ func TestLockFile_Find_unsupportedVariantKey(t *testing.T) {
 			{Name: "foo/foo", Version: "v1.0.0", OS: "linux", Arch: "amd64", Variants: map[string]string{"distro": "alpine"}},
 		},
 	}
-	if got := lf.Find("foo/foo", "v1.0.0", &runtime.Runtime{GOOS: "linux", GOARCH: "amd64"}); got != nil {
+	if got := lf.Find(newKey(t, "foo/foo", "v1.0.0", nil), &runtime.Runtime{GOOS: "linux", GOARCH: "amd64"}); got != nil {
 		t.Errorf("got %+v, want nothing", got)
 	}
 }
@@ -213,16 +213,16 @@ func TestLockFile_Find_pending(t *testing.T) {
 	rt := &runtime.Runtime{GOOS: "linux", GOARCH: "amd64", LibC: "glibc"}
 
 	lf := &lockfile.LockFile{Packages: []*lockfile.Entry{glibc, static}}
-	if got := lf.Find("a/b", "v1", rt); got != static {
+	if got := lf.Find(newKey(t, "a/b", "v1", nil), rt); got != static {
 		t.Errorf("got %+v, want the static build", got)
 	}
 	lf = &lockfile.LockFile{Packages: []*lockfile.Entry{glibc}}
-	if got := lf.Find("a/b", "v1", rt); got != glibc {
+	if got := lf.Find(newKey(t, "a/b", "v1", nil), rt); got != glibc {
 		t.Errorf("got %+v, want the pending entry", got)
 	}
 	matching := &lockfile.Entry{Name: "a/b", Version: "v1", OS: "linux", Arch: "amd64", Variants: map[string]string{"libc": "glibc"}, Checksum: "y"}
 	lf = &lockfile.LockFile{Packages: []*lockfile.Entry{glibc, matching}}
-	if got := lf.Find("a/b", "v1", rt); got != matching {
+	if got := lf.Find(newKey(t, "a/b", "v1", nil), rt); got != matching {
 		t.Errorf("got %+v, want the entry that isn't pending", got)
 	}
 }

@@ -20,11 +20,11 @@ import (
 // before pending_until wrote without it. The entry itself doesn't say which, because the
 // type is the registry's. Only aqua-registry-g2 records pending environments, so only
 // its packages are looked at.
-func hasOpenEntries(lf *lockfile.LockFile, cfg *aqua.Config, pkg *aqua.Package) bool {
+func hasOpenEntries(lf *lockfile.LockFile, cfg *aqua.Config, pkg *aqua.Package, key *lockfile.Key) bool {
 	if !lockresolve.IsStandard(cfg.Registries[pkg.Registry]) {
 		return false
 	}
-	for _, e := range lf.Entries(pkg.Name, pkg.Version) {
+	for _, e := range lf.Entries(key) {
 		if e.IsPending() || e.Checksum == "" {
 			return true
 		}
@@ -41,16 +41,16 @@ func hasOpenEntries(lf *lockfile.LockFile, cfg *aqua.Config, pkg *aqua.Package) 
 // An entry that doesn't match the registry fails the package, and nothing of it changes:
 // the registry was generated again since the entry was written, and which answer is right
 // is for "aqua lock update --force" to decide.
-func (c *Controller) updateOpenEntries(ctx context.Context, logger *slog.Logger, lf *lockfile.LockFile, rgsts *lockresolve.Registries, pkg *aqua.Package) (bool, error) {
+func (c *Controller) updateOpenEntries(ctx context.Context, logger *slog.Logger, lf *lockfile.LockFile, rgsts *lockresolve.Registries, pkg *aqua.Package, key *lockfile.Key) (bool, error) {
 	defs, err := c.resolve(ctx, logger, rgsts, pkg)
 	if err != nil {
 		return false, err
 	}
-	entries, err := mergeOpenEntries(lf.Entries(pkg.Name, pkg.Version), defs)
+	entries, err := mergeOpenEntries(lf.Entries(key), defs)
 	if err != nil {
 		return false, err
 	}
-	if !lf.Replace(pkg.Name, pkg.Version, entries) {
+	if !lf.Replace(key, entries) {
 		return false, nil
 	}
 	logger.Info("update the entries the registry had no build for", "environments", len(entries))

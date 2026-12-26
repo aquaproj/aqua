@@ -43,7 +43,10 @@ func (c *Controller) removeLockedPackages(ctx context.Context, logger *slog.Logg
 	src := lockresolve.NewSource(c.g2, lockresolve.NewRegistries(c.registryInstaller, cfg, cfgFilePath, lf))
 	var rest []string
 	for _, pkgName := range pkgNames {
-		targets := lockedTargets(cfg, lf, c.runtime, pkgName)
+		targets, err := lockedTargets(cfg, lf, c.runtime, pkgName)
+		if err != nil {
+			return nil, err
+		}
 		if targets == nil {
 			// Not declared in aqua.yaml, or not in the lock file: found the way it is
 			// without a lock file, among every registry.
@@ -115,7 +118,7 @@ func (c *Controller) lockedPackageInfos(ctx context.Context, logger *slog.Logger
 // target. The entry for this environment is preferred, and another environment's entry of
 // the same version is used when there is none: the definition it resolves to has the same
 // paths for every package type whose path doesn't depend on the environment.
-func lockedTargets(cfg *aqua.Config, lf *lockfile.LockFile, rt *runtime.Runtime, arg string) []*lockedTarget {
+func lockedTargets(cfg *aqua.Config, lf *lockfile.LockFile, rt *runtime.Runtime, arg string) ([]*lockedTarget, error) {
 	registryName, name := parsePkgName(arg)
 	var targets []*lockedTarget
 	declared := false
@@ -124,10 +127,14 @@ func lockedTargets(cfg *aqua.Config, lf *lockfile.LockFile, rt *runtime.Runtime,
 			continue
 		}
 		declared = true
-		if !lf.Has(pkg.Name, pkg.Version) {
-			return nil
+		key, err := lockfile.NewKey(pkg)
+		if err != nil {
+			return nil, err //nolint:wrapcheck
 		}
-		entry := entryToRemove(lf, pkg, rt)
+		if !lf.Has(key) {
+			return nil, nil
+		}
+		entry := entryToRemove(lf, key, rt)
 		if entry == nil {
 			// Every entry of the version is one the registry has no build for yet,
 			// so nothing of it can have been installed.
@@ -138,27 +145,27 @@ func lockedTargets(cfg *aqua.Config, lf *lockfile.LockFile, rt *runtime.Runtime,
 	if declared && targets == nil {
 		// Found, with nothing installed to remove: not something to look for among
 		// every registry.
-		return []*lockedTarget{}
+		return []*lockedTarget{}, nil
 	}
-	return targets
+	return targets, nil
 }
 
 // entryToRemove is the entry the package's paths are read through: the one for this
 // environment, or another environment's when there is none or the registry has no build
 // for this one yet. It is nil when every entry is one the registry has no build for yet.
-func entryToRemove(lf *lockfile.LockFile, pkg *aqua.Package, rt *runtime.Runtime) *lockfile.Entry {
-	if entry := lf.Find(pkg.Name, pkg.Version, rt); entry != nil && !entry.IsPending() {
+func entryToRemove(lf *lockfile.LockFile, key *lockfile.Key, rt *runtime.Runtime) *lockfile.Entry {
+	if entry := lf.Find(key, rt); entry != nil && !entry.IsPending() {
 		return entry
 	}
-	return anyEntry(lf, pkg.Name, pkg.Version)
+	return anyEntry(lf, key)
 }
 
-// anyEntry is an entry of the package at the version for whichever environment comes first,
+// anyEntry is an entry of the package for whichever environment comes first,
 // leaving out the entries the registry has no build for yet: there is no definition to read
 // the paths from.
-func anyEntry(lf *lockfile.LockFile, name, version string) *lockfile.Entry {
+func anyEntry(lf *lockfile.LockFile, key *lockfile.Key) *lockfile.Entry {
 	for _, e := range lf.Packages {
-		if e.Name == name && e.Version == version && !e.IsPending() {
+		if key.Match(e) && !e.IsPending() {
 			return e
 		}
 	}

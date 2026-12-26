@@ -30,13 +30,13 @@ type fakeG2 struct {
 	refreshed []string
 }
 
-func (g *fakeG2) Definitions(_ context.Context, _ *slog.Logger, pkgName, version string, _ []string) (*g2.Resolved, error) {
-	g.asked = append(g.asked, pkgName+"@"+version)
+func (g *fakeG2) Definitions(_ context.Context, _ *slog.Logger, aquaPkg *aqua.Package, _ []string) (*g2.Resolved, error) {
+	g.asked = append(g.asked, aquaPkg.Name+"@"+aquaPkg.Version)
 	return &g2.Resolved{Packages: g.pkgs}, nil
 }
 
-func (g *fakeG2) RefreshDefinitions(_ context.Context, _ *slog.Logger, pkgName, version string, _ []string) (*g2.Resolved, error) {
-	g.refreshed = append(g.refreshed, pkgName+"@"+version)
+func (g *fakeG2) RefreshDefinitions(_ context.Context, _ *slog.Logger, aquaPkg *aqua.Package, _ []string) (*g2.Resolved, error) {
+	g.refreshed = append(g.refreshed, aquaPkg.Name+"@"+aquaPkg.Version)
 	if g.fresh != nil {
 		return &g2.Resolved{Packages: g.fresh}, nil
 	}
@@ -684,23 +684,23 @@ type templateG2 struct {
 	envs [][]string
 }
 
-func (g *templateG2) Resolve(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string) (*g2.Resolved, error) {
-	return g.Definitions(ctx, logger, pkgName, version, supportedEnvs)
+func (g *templateG2) Resolve(ctx context.Context, logger *slog.Logger, aquaPkg *aqua.Package, supportedEnvs []string) (*g2.Resolved, error) {
+	return g.Definitions(ctx, logger, aquaPkg, supportedEnvs)
 }
 
-func (g *templateG2) RefreshDefinitions(ctx context.Context, logger *slog.Logger, pkgName, version string, supportedEnvs []string) (*g2.Resolved, error) {
-	return g.Definitions(ctx, logger, pkgName, version, supportedEnvs)
+func (g *templateG2) RefreshDefinitions(ctx context.Context, logger *slog.Logger, aquaPkg *aqua.Package, supportedEnvs []string) (*g2.Resolved, error) {
+	return g.Definitions(ctx, logger, aquaPkg, supportedEnvs)
 }
 
-func (g *templateG2) Definitions(_ context.Context, _ *slog.Logger, pkgName, version string, supportedEnvs []string) (*g2.Resolved, error) {
+func (g *templateG2) Definitions(_ context.Context, _ *slog.Logger, aquaPkg *aqua.Package, supportedEnvs []string) (*g2.Resolved, error) {
 	g.envs = append(g.envs, supportedEnvs)
 	pkg := g2Package("", "gh_linux_amd64.tar.gz", "")
 	pkg.ChecksumAlgorithm = ""
-	pkg.Name = pkgName
-	pkg.Version = version
+	pkg.Name = aquaPkg.Name
+	pkg.Version = aquaPkg.Version
 	return &g2.Resolved{
 		Packages: []*lockfile.Package{pkg},
-		PkgInfo:  &registry.PackageInfo{Name: pkgName, Type: "github_release"},
+		PkgInfo:  &registry.PackageInfo{Name: aquaPkg.Name, Type: "github_release"},
 	}, nil
 }
 

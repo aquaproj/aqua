@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/aquaproj/aqua/v2/pkg/config"
+	"github.com/aquaproj/aqua/v2/pkg/config/aqua"
 	"github.com/aquaproj/aqua/v2/pkg/domain"
 	"github.com/aquaproj/aqua/v2/pkg/g2"
 	"github.com/google/go-cmp/cmp"
@@ -171,7 +172,7 @@ func TestClient_Resolve_alias(t *testing.T) {
 	dl := opencode()
 	client := g2.New(dl, nil, "", "")
 
-	resolved, err := client.Resolve(t.Context(), discardLogger(), "sst/opencode", "v1.0.0", nil)
+	resolved, err := client.Resolve(t.Context(), discardLogger(), &aqua.Package{Name: "sst/opencode", Version: "v1.0.0"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +185,7 @@ func TestClient_Resolve_alias(t *testing.T) {
 	}
 
 	// The table is read once however many packages are resolved.
-	if _, err := client.Resolve(t.Context(), discardLogger(), "sst/opencode", "v1.0.0", nil); err != nil {
+	if _, err := client.Resolve(t.Context(), discardLogger(), &aqua.Package{Name: "sst/opencode", Version: "v1.0.0"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := dl.calls[dl.key(g2.DefaultBranch, g2.NamesFileName)]; got != 1 {
@@ -199,13 +200,13 @@ func TestClient_Resolve_cachedTable(t *testing.T) {
 	cache := g2.NewCache(&config.Param{CacheDir: t.TempDir()})
 	first := opencode()
 	if _, err := g2.New(first, cache, "", "").Resolve(t.Context(), discardLogger(),
-		"sst/opencode", "v1.0.0", nil); err != nil {
+		&aqua.Package{Name: "sst/opencode", Version: "v1.0.0"}, nil); err != nil {
 		t.Fatal(err)
 	}
 
 	second := opencode()
 	if _, err := g2.New(second, cache, "", "").Resolve(t.Context(), discardLogger(),
-		"sst/opencode", "v1.0.0", nil); err != nil {
+		&aqua.Package{Name: "sst/opencode", Version: "v1.0.0"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := second.calls[second.key(g2.DefaultBranch, g2.NamesFileName)]; got != 0 {
@@ -228,13 +229,13 @@ func TestClient_Resolve_staleTable(t *testing.T) {
 			 "repo_name":"cli","asset":"gh.tar.gz"}]}`,
 	}}
 	if _, err := g2.New(before, cache, "", "").Resolve(t.Context(), discardLogger(),
-		"cli/cli", "v2.1.0", nil); err != nil {
+		&aqua.Package{Name: "cli/cli", Version: "v2.1.0"}, nil); err != nil {
 		t.Fatal(err)
 	}
 
 	after := opencode()
 	resolved, err := g2.New(after, cache, "", "").Resolve(t.Context(), discardLogger(),
-		"sst/opencode", "v1.0.0", nil)
+		&aqua.Package{Name: "sst/opencode", Version: "v1.0.0"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +253,7 @@ func TestClient_Resolve_staleTable(t *testing.T) {
 func TestClient_Resolve_notHeld(t *testing.T) {
 	t.Parallel()
 	dl := opencode()
-	_, err := g2.New(dl, nil, "", "").Resolve(t.Context(), discardLogger(), "cli/cli", "v2.1.0", nil)
+	_, err := g2.New(dl, nil, "", "").Resolve(t.Context(), discardLogger(), &aqua.Package{Name: "cli/cli", Version: "v2.1.0"}, nil)
 	if !errors.Is(err, g2.ErrNoPackageBranch) {
 		t.Fatalf("got %v, want the registry not holding the package", err)
 	}
@@ -264,7 +265,7 @@ func TestClient_Resolve_noTable(t *testing.T) {
 	t.Parallel()
 	dl := &refDownloader{}
 	if _, err := g2.New(dl, nil, "", "").Resolve(t.Context(), discardLogger(),
-		"cli/cli", "v2.1.0", nil); err == nil {
+		&aqua.Package{Name: "cli/cli", Version: "v2.1.0"}, nil); err == nil {
 		t.Fatal("want an error")
 	}
 }

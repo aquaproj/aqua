@@ -109,17 +109,21 @@ func lockedTarget(lf *lockfile.LockFile, cfg *aqua.Config, pkg *aqua.Package, rt
 	if err := pkg.ValidateCommandAliases(); err != nil {
 		return nil, err //nolint:wrapcheck
 	}
-	entry := lf.Find(pkg.Name, pkg.Version, rt)
+	key, err := lockfile.NewKey(pkg)
+	if err != nil {
+		return nil, err //nolint:wrapcheck
+	}
+	entry := lf.Find(key, rt)
 	if entry == nil {
 		// Two different things look the same here, and the lock file tells them
 		// apart. Entries for the package but none for this machine means the
 		// package has no build for it, which is what supported_envs says and what
 		// aqua passes over. No entries at all means the lock file doesn't know the
 		// package, which is a file to bring up to date.
-		if lf.Has(pkg.Name, pkg.Version) {
+		if lf.Has(key) {
 			return nil, nil //nolint:nilnil
 		}
-		return nil, errNotInLockFile
+		return nil, slogerr.With(errNotInLockFile, "vars", key.Vars()) //nolint:wrapcheck
 	}
 	if err := entry.CheckCommands(); err != nil {
 		return nil, err //nolint:wrapcheck

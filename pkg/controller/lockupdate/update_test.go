@@ -53,14 +53,14 @@ type fakeResolver struct {
 	err      error
 }
 
-func (r *fakeResolver) Resolve(_ context.Context, _ *slog.Logger, pkgName, version string, _ []string) (*g2.Resolved, error) {
-	r.resolved = append(r.resolved, pkgName+"@"+version)
+func (r *fakeResolver) Resolve(_ context.Context, _ *slog.Logger, aquaPkg *aqua.Package, _ []string) (*g2.Resolved, error) {
+	r.resolved = append(r.resolved, aquaPkg.Name+"@"+aquaPkg.Version)
 	if r.err != nil {
 		return nil, r.err
 	}
 	return &g2.Resolved{Packages: []*lockfile.Package{
-		{Name: pkgName, Version: version, OS: "linux", Arch: "amd64", Type: "github_release", Checksum: "x"},
-		{Name: pkgName, Version: version, OS: "darwin", Arch: "arm64", Type: "github_release", Checksum: "y"},
+		{Name: aquaPkg.Name, Version: aquaPkg.Version, OS: "linux", Arch: "amd64", Type: "github_release", Checksum: "x"},
+		{Name: aquaPkg.Name, Version: aquaPkg.Version, OS: "darwin", Arch: "arm64", Type: "github_release", Checksum: "y"},
 	}}, nil
 }
 
@@ -713,7 +713,7 @@ func TestController_Update_recordRegistry_named(t *testing.T) {
 	if len(got.Registries) != 0 {
 		t.Errorf("the registry must stay unrecorded, got %+v", got.Registries)
 	}
-	if !got.Has("foo/foo", "v1.0.0") {
+	if key, err := lockfile.NewKey(cfg.Packages[0]); err != nil || !got.Has(key) {
 		t.Error("the named package must be locked")
 	}
 }
@@ -761,7 +761,7 @@ func TestController_Update_forceNamed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Has("foo/foo", "v1.0.0") {
+	if key, err := lockfile.NewKey(cfg.Packages[0]); err != nil || got.Has(key) {
 		t.Error("the package must not be resolved from a registry its checksum doesn't describe")
 	}
 }

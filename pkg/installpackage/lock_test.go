@@ -130,6 +130,21 @@ func TestSplitByLockFile_missingEntry(t *testing.T) { //nolint:funlen
 			}},
 		},
 		{
+			// A lock file written before aqua recorded the variables.
+			name: "variables the entry doesn't say",
+			pkg:  &aqua.Package{Name: "cli/cli", Version: "v2.1.0", Registry: "standard", Vars: map[string]any{"channel": "beta"}},
+			lf: &lockfile.LockFile{Packages: []*lockfile.Entry{
+				{Name: "cli/cli", Version: "v2.1.0", OS: "linux", Arch: "amd64", Checksum: "aaa", Commands: []string{"gh"}},
+			}},
+		},
+		{
+			name: "a variable that isn't a scalar",
+			pkg:  &aqua.Package{Name: "cli/cli", Version: "v2.1.0", Registry: "standard", Vars: map[string]any{"channel": nil}},
+			lf: &lockfile.LockFile{Packages: []*lockfile.Entry{
+				{Name: "cli/cli", Version: "v2.1.0", OS: "linux", Arch: "amd64", Checksum: "aaa", Commands: []string{"gh"}},
+			}},
+		},
+		{
 			name: "a package with no version",
 			pkg:  lockTestPackage("qux/qux", ""),
 			lf:   &lockfile.LockFile{},
@@ -326,5 +341,23 @@ func TestSplitByLockFile_invalidVars(t *testing.T) {
 	}
 	if len(locked) != 0 || len(rest) != 0 {
 		t.Errorf("no package must be returned: %v %v", locked, rest)
+	}
+}
+
+// The entry with the variables of aqua.yaml is what is installed.
+func TestSplitByLockFile_vars(t *testing.T) {
+	t.Parallel()
+	pkg := lockTestPackage("cli/cli", "v2.1.0")
+	pkg.Vars = map[string]any{"channel": "beta"}
+	lf := &lockfile.LockFile{Packages: []*lockfile.Entry{
+		{Name: "cli/cli", Version: "v2.1.0", OS: "linux", Arch: "amd64", Checksum: "stable", Commands: []string{"gh"}},
+		{Name: "cli/cli", Version: "v2.1.0", OS: "linux", Arch: "amd64", Checksum: "beta", Commands: []string{"gh"}, Variants: map[string]string{"vars.channel": "beta"}},
+	}}
+	locked, _, err := installpackage.SplitByLockFile(slog.New(slog.DiscardHandler), lf, lockTestConfig(pkg), &runtime.Runtime{GOOS: "linux", GOARCH: "amd64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(locked) != 1 || locked[0].Entry.Checksum != "beta" {
+		t.Errorf("got %+v, want the beta entry", locked)
 	}
 }

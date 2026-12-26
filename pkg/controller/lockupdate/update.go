@@ -222,7 +222,7 @@ func pruneRegistries(logger *slog.Logger, lf *lockfile.LockFile, cfg *aqua.Confi
 //
 // What a lock file is for is the packages a configuration asks for, so an entry for one it
 // doesn't answers a question nobody puts. A version that was bumped leaves the one before
-// it behind, and so does a package that was removed.
+// it behind, and so do variables that were changed and a package that was removed.
 //
 // Not when the command named its packages. Then aqua.yaml isn't what the run is about, and
 // every package it didn't name would go.
@@ -236,16 +236,26 @@ func prune(logger *slog.Logger, lf *lockfile.LockFile, cfg *aqua.Config, args *A
 	if len(args.Packages) > 0 {
 		return 0
 	}
-	declared := make(map[string]struct{}, len(cfg.Packages))
+	keys := make([]*lockfile.Key, 0, len(cfg.Packages))
+	invalid := map[string]struct{}{}
 	for _, pkg := range cfg.Packages {
 		if pkg == nil {
 			continue
 		}
-		declared[pkg.Name+"\t"+pkg.Version] = struct{}{}
+		key, err := lockfile.NewKey(pkg)
+		if err != nil {
+			// The run has failed for the package. Which of its entries aqua.yaml means
+			// can't be told until it is fixed, so all of them are kept.
+			invalid[pkg.Name+"\t"+pkg.Version] = struct{}{}
+			continue
+		}
+		keys = append(keys, key)
 	}
-	pruned := lf.Retain(func(name, version string) bool {
-		_, ok := declared[name+"\t"+version]
-		return ok
+	pruned := lf.Retain(func(e *lockfile.Entry) bool {
+		if _, ok := invalid[e.Name+"\t"+e.Version]; ok {
+			return true
+		}
+		return slices.ContainsFunc(keys, func(key *lockfile.Key) bool { return key.Match(e) })
 	})
 	if pruned > 0 {
 		logger.Info("dropped the entries aqua.yaml doesn't ask for", "num_of_entries", pruned)
@@ -270,13 +280,17 @@ func (c *Controller) updatePackage(ctx context.Context, logger *slog.Logger, lf 
 	if err := pkg.ValidateVars(); err != nil {
 		return false, err //nolint:wrapcheck
 	}
-	if _, ok := stale[pkg.Registry]; !ok && !args.Force && lf.Has(pkg.Name, pkg.Version) {
+	key, err := lockfile.NewKey(pkg)
+	if err != nil {
+		return false, err //nolint:wrapcheck
+	}
+	if _, ok := stale[pkg.Registry]; !ok && !args.Force && lf.Has(key) {
 		// An entry the registry had no build for when it was written is resolved
 		// again, so that the build added since gets into the lock file. That is
 		// the only change a run without --force makes to a package the lock file
 		// has.
-		if hasOpenEntries(lf, rgsts.Config(), pkg) {
-			return c.updateOpenEntries(ctx, logger, lf, rgsts, pkg)
+		if hasOpenEntries(lf, rgsts.Config(), pkg, key) {
+			return c.updateOpenEntries(ctx, logger, lf, rgsts, pkg, key)
 		}
 		return false, nil
 	}
@@ -289,7 +303,7 @@ func (c *Controller) updatePackage(ctx context.Context, logger *slog.Logger, lf 
 	// Remove before appending rather than replacing in place: --force may resolve a
 	// different set of environments than the lock file holds, and a package that
 	// dropped one would otherwise keep a stale entry for it.
-	lf.Remove(pkg.Name, pkg.Version)
+	lf.Remove(key)
 	for _, p := range pkgs {
 		lf.Packages = append(lf.Packages, p.Entry())
 	}

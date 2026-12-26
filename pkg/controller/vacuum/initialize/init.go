@@ -99,7 +99,13 @@ func (c *Controller) createLocked(ctx context.Context, logger *slog.Logger, cfg 
 			"package_version", pkg.Version,
 			"registry", pkg.Registry,
 		)
-		entry := lf.Find(pkg.Name, pkg.Version, c.runtime)
+		key, err := lockfile.NewKey(pkg)
+		if err != nil {
+			slogerr.WithError(logger, err).Error("find the package in the lock file")
+			failed = true
+			continue
+		}
+		entry := lf.Find(key, c.runtime)
 		if entry == nil {
 			logger.Debug("skip a package the lock file has no entry for this environment")
 			continue

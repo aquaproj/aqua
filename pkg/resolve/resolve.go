@@ -25,6 +25,10 @@ type Param struct {
 	// since an entry has to say what it describes.
 	PkgName string
 	Version string
+	// Vars are the variables aqua.yaml gives the package. The definition's defaults
+	// fill in the others. Resolve records them in the variants of every entry, since they
+	// choose the build. ResolveSelected doesn't: it only renders with them.
+	Vars map[string]any
 	// PkgInfo is the registry's definition of the package.
 	PkgInfo *registry.PackageInfo
 	// SupportedEnvs narrows which environments to resolve, the way aqua.yaml's
@@ -82,7 +86,38 @@ func Resolve(logger *slog.Logger, param *Param) ([]*lockfile.Package, error) {
 	if len(pkgs) == 0 {
 		return nil, ErrNoSupportedEnv
 	}
-	return dropRedundantVariants(pkgs), nil
+	pkgs = dropRedundantVariants(pkgs)
+	if err := addVars(pkgs, param.Vars); err != nil {
+		return nil, err
+	}
+	return pkgs, nil
+}
+
+// aquaPackage is the package as aqua.yaml has it. The variables are copied, because filling
+// in the defaults writes to them.
+func (p *Param) aquaPackage() *aqua.Package {
+	return &aqua.Package{Name: p.PkgName, Version: p.Version, Vars: maps.Clone(p.Vars)}
+}
+
+// addVars records the variables in the variants of every entry.
+//
+// It comes after dropRedundantVariants, which takes an entry without variants as the one
+// for every machine.
+func addVars(pkgs []*lockfile.Package, vars map[string]any) error {
+	variants, err := lockfile.VarVariants(vars)
+	if err != nil {
+		return err //nolint:wrapcheck
+	}
+	if len(variants) == 0 {
+		return nil
+	}
+	for _, pkg := range pkgs {
+		if pkg.Variants == nil {
+			pkg.Variants = make(map[string]string, len(variants))
+		}
+		maps.Copy(pkg.Variants, variants)
+	}
+	return nil
 }
 
 // dropRedundantVariants removes entries a machine would resolve the same way without
@@ -224,7 +259,7 @@ func runsAmd64Build(param *Param, info *registry.PackageInfo, rt *runtime.Runtim
 	native.Rosetta2 = false
 	native.WindowsARMEmulation = false
 	pkg := &config.Package{
-		Package:     &aqua.Package{Name: param.PkgName, Version: param.Version},
+		Package:     param.aquaPackage(),
 		PackageInfo: native,
 	}
 	if err := fillVars(pkg); err != nil {
@@ -389,7 +424,7 @@ func spelled(replacements map[string]string, key string) string {
 // resolveInfo resolves the definition as it applies to one environment.
 func resolveInfo(param *Param, info *registry.PackageInfo, rt *runtime.Runtime) (*lockfile.Package, error) {
 	pkg := &config.Package{
-		Package:     &aqua.Package{Name: param.PkgName, Version: param.Version},
+		Package:     param.aquaPackage(),
 		PackageInfo: info,
 	}
 	if err := fillVars(pkg); err != nil {
@@ -412,6 +447,10 @@ func resolveInfo(param *Param, info *registry.PackageInfo, rt *runtime.Runtime) 
 		return nil, err
 	}
 	sign, err := renderSigning(pkg, info, rt, assetName)
+	if err != nil {
+		return nil, err
+	}
+	pkgPath, err := renderPath(pkg, info, rt)
 	if err != nil {
 		return nil, err
 	}
@@ -441,7 +480,7 @@ func resolveInfo(param *Param, info *registry.PackageInfo, rt *runtime.Runtime) 
 		Asset:                      assetName,
 		URL:                        url,
 		Format:                     info.GetFormat(),
-		Path:                       info.Path,
+		Path:                       pkgPath,
 		Crate:                      info.Crate,
 		Cargo:                      info.Cargo,
 		Files:                      files,
@@ -452,6 +491,20 @@ func resolveInfo(param *Param, info *registry.PackageInfo, rt *runtime.Runtime) 
 		Packslip:                   sign.packslip,
 		SLSAProvenance:             sign.slsa,
 	}, nil
+}
+
+// renderPath resolves the path of a go_install or github_content package. The entry
+// doesn't have the definition's variables, so a template left in it couldn't be rendered
+// with their defaults later.
+func renderPath(pkg *config.Package, info *registry.PackageInfo, rt *runtime.Runtime) (string, error) {
+	if info.Path == "" {
+		return "", nil
+	}
+	p, err := pkg.RenderTemplateString(info.Path, rt)
+	if err != nil {
+		return "", fmt.Errorf("render the path for %s: %w", rt.Env(), err)
+	}
+	return p, nil
 }
 
 // renderURL resolves the download URL of an http package. Other types are identified
@@ -511,8 +564,8 @@ func variantsOf(rt *runtime.Runtime) map[string]string {
 // could not.
 //
 // A definition may write part of its URL as a variable with a default, the way
-// flutter/flutter names its release channel. Nothing here supplies one, so the
-// defaults are all there is: without them the template renders "<no value>" into the
+// flutter/flutter names its release channel. aqua.yaml may leave it out: without the
+// default the template renders "<no value>" into the
 // URL and the download fails with a 404 that says nothing about why.
 //
 // ApplyVars leaves a variable that is neither required nor defaulted unset, which
