@@ -1,6 +1,7 @@
 package lockupdate_test
 
 import (
+	"context"
 	"log/slog"
 	"path/filepath"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/aquaproj/aqua/v2/pkg/config/aqua"
 	"github.com/aquaproj/aqua/v2/pkg/config/registry"
 	"github.com/aquaproj/aqua/v2/pkg/controller/lockupdate"
+	"github.com/aquaproj/aqua/v2/pkg/g2"
 	"github.com/aquaproj/aqua/v2/pkg/lockfile"
 	"github.com/google/go-cmp/cmp"
 )
@@ -100,6 +102,17 @@ func TestController_Update_vars(t *testing.T) { //nolint:funlen
 			pkgs: []*aqua.Package{varsPkg(beta)},
 			want: map[string]string{"foo/foo channel=beta": "new"},
 		},
+		// Filling in the default of x mustn't change which entry the package is.
+		"a value and a default": {
+			info: func() *registry.PackageInfo {
+				info := varsInfo("github_release")
+				info.Asset = "foo_{{.Vars.channel}}_{{.Vars.x}}.tar.gz"
+				info.Vars = append(info.Vars, &registry.Var{Name: "x", Default: "1"})
+				return info
+			}(),
+			pkgs: []*aqua.Package{varsPkg(beta)},
+			want: map[string]string{"foo/foo channel=beta": "new"},
+		},
 		"the default in the path": {
 			info: varsInfo("github_content"),
 			pkgs: []*aqua.Package{varsPkg(nil)},
@@ -155,5 +168,52 @@ func TestController_Update_vars(t *testing.T) { //nolint:funlen
 				t.Errorf("(-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+// varsResolver has the beta build and the default build of every package, and answers for any
+// other variables as aqua-registry-g2 does.
+type varsResolver struct{}
+
+func (varsResolver) Resolve(_ context.Context, _ *slog.Logger, pkg *aqua.Package, _ []string) (*g2.Resolved, error) {
+	variants, err := lockfile.VarVariants(pkg.Vars)
+	if err != nil {
+		return nil, err //nolint:wrapcheck
+	}
+	if len(variants) != 0 && variants["vars.channel"] != "beta" {
+		return nil, g2.ErrNoVars
+	}
+	return &g2.Resolved{Packages: []*lockfile.Package{{
+		Name: pkg.Name, Version: pkg.Version, OS: "linux", Arch: "amd64", Type: "github_release", Checksum: "x", Variants: variants,
+	}}}, nil
+}
+
+// The entry aqua-registry-g2 has for the variables is locked. A package it has none for fails
+// the command, and the others are still locked.
+func TestController_Update_varsStandard(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	beta := pkg("foo/beta", "v1.0.0")
+	beta.Vars = map[string]any{"channel": "beta"}
+	dev := pkg("foo/dev", "v1.0.0")
+	dev.Vars = map[string]any{"channel": "dev"}
+	ctrl := lockupdate.New(
+		&fakeFinder{paths: []string{filepath.Join(dir, "aqua.yaml")}},
+		&fakeReader{cfg: &aqua.Config{Packages: []*aqua.Package{dev, beta, pkg("foo/default", "v1.0.0")}}},
+		nil, &fakeCommitResolver{}, nil, varsResolver{},
+	)
+	if err := ctrl.Update(t.Context(), slog.New(slog.DiscardHandler), &config.Param{}, &lockupdate.Args{}); err == nil {
+		t.Error("an error must be returned for the package without a build")
+	}
+	lf, err := lockfile.ReadFile(filepath.Join(dir, lockfile.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]map[string]string{}
+	for _, e := range lf.Packages {
+		got[e.Name] = e.Variants
+	}
+	if diff := cmp.Diff(map[string]map[string]string{"foo/beta": {"vars.channel": "beta"}, "foo/default": nil}, got); diff != "" {
+		t.Errorf("(-want +got):\n%s", diff)
 	}
 }

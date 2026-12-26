@@ -90,12 +90,17 @@ func (g *fakeG2) Definitions(_ context.Context, _ *slog.Logger, aquaPkg *aqua.Pa
 	if n, ok := g.fileNames[aquaPkg.Version]; ok {
 		fileName = n
 	}
+	variants, err := lockfile.VarVariants(aquaPkg.Vars)
+	if err != nil {
+		return nil, err //nolint:wrapcheck
+	}
 	for _, env := range [][2]string{{"linux", "amd64"}, {"darwin", "arm64"}} {
 		pkgs = append(pkgs, &lockfile.Package{
 			Name: aquaPkg.Name, Version: aquaPkg.Version, OS: env[0], Arch: env[1],
 			Type: "github_release", RepoOwner: owner, RepoName: "cli", Asset: "gh.tar.gz",
 			Checksum: "aaa", ChecksumAlgorithm: "sha256",
-			Files: []*lockfile.File{{Name: fileName}},
+			Files:    []*lockfile.File{{Name: fileName}},
+			Variants: variants,
 		})
 	}
 	return &g2.Resolved{Packages: pkgs}, nil
@@ -474,5 +479,37 @@ func TestController_Remove_lockedPackageInvalidVars(t *testing.T) {
 	h.assertKept(t)
 	if h.installer.installedAll != 0 {
 		t.Errorf("every registry was installed %d times, want none", h.installer.installedAll)
+	}
+}
+
+// A package is resolved through the entry with its variables, and one of another environment
+// when there is none for this one. Without such an entry the package isn't in the lock file,
+// and is looked for among every registry.
+func TestController_Remove_lockedPackageVars(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		channel      string
+		rt           *runtime.Runtime
+		installedAll int
+	}{
+		"locked":              {channel: "beta", rt: linux()},
+		"another environment": {channel: "beta", rt: &runtime.Runtime{GOOS: "darwin", GOARCH: "arm64"}},
+		"not locked":          {channel: "dev", rt: linux(), installedAll: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := ghConfig("v2.1.0")
+			cfg.Packages[0].Vars = map[string]any{"channel": tt.channel}
+			beta := ghEntry("v2.1.0")
+			beta.Variants = map[string]string{"vars.channel": "beta"}
+			h := newHarness(t, cfg, lockFile(ghEntry("v2.1.0"), beta), tt.rt)
+			if err := h.remove(t, &config.Param{Args: []string{"cli/cli"}}); err != nil {
+				t.Fatal(err)
+			}
+			h.assertRemoved(t)
+			if h.installer.installedAll != tt.installedAll {
+				t.Errorf("every registry was installed %d times, want %d", h.installer.installedAll, tt.installedAll)
+			}
+		})
 	}
 }

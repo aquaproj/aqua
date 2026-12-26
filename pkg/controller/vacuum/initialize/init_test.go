@@ -75,11 +75,16 @@ func (fakeG2) RefreshDefinitions(ctx context.Context, logger *slog.Logger, aquaP
 
 func (fakeG2) Definitions(_ context.Context, _ *slog.Logger, aquaPkg *aqua.Package, _ []string) (*g2.Resolved, error) {
 	owner, repo, _ := strings.Cut(aquaPkg.Name, "/")
+	variants, err := lockfile.VarVariants(aquaPkg.Vars)
+	if err != nil {
+		return nil, err //nolint:wrapcheck
+	}
 	return &g2.Resolved{Packages: []*lockfile.Package{{
 		Name: aquaPkg.Name, Version: aquaPkg.Version, OS: "linux", Arch: "amd64",
 		Type: "github_release", RepoOwner: owner, RepoName: repo, Asset: "gh.tar.gz",
 		Checksum: "aaa", ChecksumAlgorithm: "sha256",
-		Files: []*lockfile.File{{Name: "gh"}},
+		Files:    []*lockfile.File{{Name: "gh"}},
+		Variants: variants,
 	}}}, nil
 }
 
@@ -277,5 +282,29 @@ func TestController_Init_brokenLockFile(t *testing.T) {
 	}
 	if h.installer.installedAll != 0 || len(h.vacuum.created) != 0 {
 		t.Errorf("installed every registry %d times and created %v, want nothing", h.installer.installedAll, h.vacuum.created)
+	}
+}
+
+// The path is recorded through the entry with the package's variables. Without one the package
+// isn't in the lock file, and is passed over.
+func TestController_Init_lockedVars(t *testing.T) {
+	t.Parallel()
+	for channel, want := range map[string][]string{"beta": {g2Path}, "dev": nil} {
+		t.Run(channel, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			cfg := config1("cli/cli")
+			cfg.Packages[0].Vars = map[string]any{"channel": channel}
+			beta := entry("cli/cli", "linux", "amd64", "gh")
+			beta.Variants = map[string]string{"vars.channel": "beta"}
+			h.addConfig(t, cfg, &lockfile.LockFile{Packages: []*lockfile.Entry{entry("cli/cli", "linux", "amd64", "gh"), beta}})
+			h.install(t, g2Path)
+			if err := h.init(t); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(h.vacuum.created, want) {
+				t.Errorf("created %v, want %v", h.vacuum.created, want)
+			}
+		})
 	}
 }
