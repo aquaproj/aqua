@@ -26,8 +26,8 @@ type Param struct {
 	PkgName string
 	Version string
 	// Vars are the variables aqua.yaml gives the package. The definition's defaults
-	// fill in the others. They are recorded in the variants of every entry, since they
-	// choose the build.
+	// fill in the others. Resolve records them in the variants of every entry, since they
+	// choose the build. ResolveSelected doesn't: it only renders with them.
 	Vars map[string]any
 	// PkgInfo is the registry's definition of the package.
 	PkgInfo *registry.PackageInfo
