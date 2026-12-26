@@ -7,7 +7,6 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'suzuki-shunsuke/actionlint-action@v0.2.2'
     '.github/workflows/autofix.yaml': []
-    '.github/workflows/check-commit-signing.yaml': []
     '.github/workflows/close-discussion.yaml':
         - 'suzuki-shunsuke/close-discussion-action@v0.1.0'
     '.github/workflows/debug-with-action-tmate.yaml':
