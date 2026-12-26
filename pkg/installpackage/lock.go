@@ -101,6 +101,9 @@ func lockedTarget(lf *lockfile.LockFile, cfg *aqua.Config, pkg *aqua.Package, rt
 	if err := aqua.ValidateVersion(pkg.Version); err != nil {
 		return nil, err //nolint:wrapcheck
 	}
+	if err := pkg.ValidateVars(); err != nil {
+		return nil, err //nolint:wrapcheck
+	}
 	// The aliases come from aqua.yaml and are joined into the paths of the links, which
 	// are created for every target, a pending one included, before it is installed.
 	if err := pkg.ValidateCommandAliases(); err != nil {

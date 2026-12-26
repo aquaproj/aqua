@@ -271,6 +271,8 @@ func (is *Installer) verifyChecksum(ctx context.Context, logger *slog.Logger, pa
 	// here, from this asset, can say which signatures this asset passed.
 	recorded := chksum != nil
 
+	// A checksum taken from its source is recorded only once the asset matches it below,
+	// so a checksum the asset doesn't match isn't left in aqua-checksums.json.
 	if chksum == nil && pkgInfo.Checksum.GetEnabled() {
 		var err error
 		chksum, err = is.getChecksumFromSource(ctx, logger, pkg, param.AssetName, checksumID)

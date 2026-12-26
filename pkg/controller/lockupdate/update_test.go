@@ -339,6 +339,52 @@ func TestController_Update_invalidVersion(t *testing.T) {
 	}
 }
 
+func TestController_Update_invalidVars(t *testing.T) {
+	t.Parallel()
+	resolver := &fakeResolver{}
+	invalid := pkg("cli/cli", "v2.1.0")
+	invalid.Vars = map[string]any{"foo": "../x"}
+	cfg := &aqua.Config{Packages: []*aqua.Package{invalid, pkg("suzuki-shunsuke/tfcmt", "v4.0.0")}}
+	if _, err := run(t, cfg, resolver, &lockupdate.Args{}); err == nil {
+		t.Fatal("an error must be returned")
+	}
+	if diff := cmp.Diff([]string{"suzuki-shunsuke/tfcmt@v4.0.0"}, resolver.resolved); diff != "" {
+		t.Errorf("the resolved packages are wrong (-want +got):\n%s", diff)
+	}
+}
+
+// A package the lock file already has isn't resolved, but its version and variables are
+// checked all the same.
+func TestController_Update_alreadyLockedInvalid(t *testing.T) {
+	t.Parallel()
+	invalidVars := pkg("cli/cli", "v2.1.0")
+	invalidVars.Vars = map[string]any{"foo": "../x"}
+	for name, p := range map[string]*aqua.Package{
+		"version":  pkg("cli/cli", "../../x"),
+		"variable": invalidVars,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			lf := lockfile.New()
+			lf.Packages = []*lockfile.Entry{
+				{Name: p.Name, Version: p.Version, OS: "linux", Arch: "amd64", Checksum: "old"},
+			}
+			if err := lockfile.Write(filepath.Join(dir, lockfile.FileName), lf); err != nil {
+				t.Fatal(err)
+			}
+			ctrl := lockupdate.New(
+				&fakeFinder{paths: []string{filepath.Join(dir, "aqua.yaml")}},
+				&fakeReader{cfg: &aqua.Config{Packages: []*aqua.Package{p}}},
+				nil, &fakeCommitResolver{}, nil, &fakeResolver{},
+			)
+			if err := ctrl.Update(t.Context(), slog.New(slog.DiscardHandler), &config.Param{}, &lockupdate.Args{}); err == nil {
+				t.Fatal("an error must be returned")
+			}
+		})
+	}
+}
+
 // A package from a registry other than the standard one has no branch in
 // aqua-registry-g2, so it is resolved from its own registry rather than asked for
 // there.

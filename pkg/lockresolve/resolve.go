@@ -416,6 +416,12 @@ func resolveWith(ctx context.Context, logger *slog.Logger, fetch fetchFunc, rgst
 			"package_name", pkg.Name,
 			"package_version", pkg.Version)
 	}
+	// So do the variables, which are rendered into the same URLs.
+	if err := pkg.ValidateVars(); err != nil {
+		return nil, slogerr.With(err, //nolint:wrapcheck
+			"package_name", pkg.Name,
+			"package_version", pkg.Version)
+	}
 	if IsStandard(rgsts.Config().Registries[pkg.Registry]) {
 		if fetch == nil {
 			return nil, errNoG2

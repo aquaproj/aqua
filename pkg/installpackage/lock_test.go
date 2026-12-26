@@ -307,3 +307,24 @@ func TestSplitByLockFile_invalidVersion(t *testing.T) {
 		t.Fatal("an error must be returned")
 	}
 }
+
+// One invalid variable stops the whole configuration: no package is left to install.
+func TestSplitByLockFile_invalidVars(t *testing.T) {
+	t.Parallel()
+	invalid := lockTestPackage("cli/cli", "v2.1.0")
+	invalid.Vars = map[string]any{"foo": "../x"}
+	cfg := lockTestConfig(invalid, lockTestPackage("foo/foo", "v2.1.0"))
+	lf := &lockfile.LockFile{
+		Packages: []*lockfile.Entry{
+			{Name: "cli/cli", Version: "v2.1.0", OS: "linux", Arch: "amd64", Checksum: "aaa", ChecksumAlgorithm: "sha256", Commands: []string{"gh"}},
+			{Name: "foo/foo", Version: "v2.1.0", OS: "linux", Arch: "amd64", Checksum: "aaa", ChecksumAlgorithm: "sha256", Commands: []string{"foo"}},
+		},
+	}
+	locked, rest, err := installpackage.SplitByLockFile(slog.New(slog.DiscardHandler), lf, cfg, &runtime.Runtime{GOOS: "linux", GOARCH: "amd64"})
+	if err == nil {
+		t.Fatal("an error must be returned")
+	}
+	if len(locked) != 0 || len(rest) != 0 {
+		t.Errorf("no package must be returned: %v %v", locked, rest)
+	}
+}

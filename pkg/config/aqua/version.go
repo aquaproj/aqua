@@ -25,14 +25,20 @@ var (
 // read as an option by the commands the version is passed to.
 // '/' is allowed: tags such as kustomize/v5.8.1 contain it.
 func ValidateVersion(version string) error {
-	if strings.Contains(version, "..") {
-		return errVersionDotDot
+	return validateTemplateValue(version, errVersionDotDot, errVersionForbiddenCharacter, errVersionLeadingHyphen)
+}
+
+// validateTemplateValue applies the rule described at ValidateVersion to a value from
+// aqua.yaml that registry templates render, and returns the error of the part it breaks.
+func validateTemplateValue(value string, errDotDot, errForbiddenCharacter, errLeadingHyphen error) error {
+	if strings.Contains(value, "..") {
+		return errDotDot
 	}
-	if strings.ContainsFunc(version, isForbiddenVersionRune) {
-		return errVersionForbiddenCharacter
+	if strings.ContainsFunc(value, isForbiddenVersionRune) {
+		return errForbiddenCharacter
 	}
-	if strings.HasPrefix(version, "-") {
-		return errVersionLeadingHyphen
+	if strings.HasPrefix(value, "-") {
+		return errLeadingHyphen
 	}
 	return nil
 }

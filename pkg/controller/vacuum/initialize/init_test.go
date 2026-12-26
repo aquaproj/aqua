@@ -242,6 +242,25 @@ func TestController_Init_lockedFailure(t *testing.T) {
 	}
 }
 
+// An invalid variable fails the command, once the other packages are recorded.
+func TestController_Init_lockedInvalidVars(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	cfg := config1("foo/foo", "cli/cli")
+	cfg.Packages[0].Vars = map[string]any{"foo": "../x"}
+	h.addConfig(t, cfg, &lockfile.LockFile{Packages: []*lockfile.Entry{
+		entry("foo/foo", "linux", "amd64", "gh"),
+		entry("cli/cli", "linux", "amd64", "gh"),
+	}})
+	h.install(t, g2Path)
+	if err := h.init(t); err == nil {
+		t.Fatal("an error must be returned")
+	}
+	if !slices.Equal(h.vacuum.created, []string{g2Path}) {
+		t.Errorf("created %v, want only cli/cli", h.vacuum.created)
+	}
+}
+
 // A broken lock file fails rather than being taken for no lock file.
 func TestController_Init_brokenLockFile(t *testing.T) {
 	t.Parallel()
