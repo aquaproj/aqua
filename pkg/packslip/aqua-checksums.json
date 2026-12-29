@@ -1,28 +1,28 @@
 {
   "checksums": [
     {
-      "id": "github_release/github.com/jdx/packslip/v1.12.2/packslip-v1.12.2-darwin-arm64.tar.xz",
-      "checksum": "1CC0C3DEDED8724D043E1BA95876FDCF02AD20DC6BF742B19A466DE6654E812C",
+      "id": "github_release/github.com/jdx/packslip/v1.13.0/packslip-v1.13.0-darwin-arm64.tar.xz",
+      "checksum": "DF579CBED7674A71F3ADB2B7DCA6B76412AF177C37BB12C01C31A01CDA522963",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/jdx/packslip/v1.12.2/packslip-v1.12.2-linux-arm64.tar.xz",
-      "checksum": "AB9210DACB041310270191DBD054157B7A1C5BF17C81728590F8812898A6982D",
+      "id": "github_release/github.com/jdx/packslip/v1.13.0/packslip-v1.13.0-linux-arm64.tar.xz",
+      "checksum": "75B3B5704F42B88A6B311E5E425C001B2BAA2685F0D21F82E7C688D96B0110AD",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/jdx/packslip/v1.12.2/packslip-v1.12.2-linux-x64.tar.xz",
-      "checksum": "2D58B473985B55E119FFE945DEB401AEB2AC12F986A268EB2FCBB21A175F38D7",
+      "id": "github_release/github.com/jdx/packslip/v1.13.0/packslip-v1.13.0-linux-x64.tar.xz",
+      "checksum": "5A43E20839192CEAE8BCF34D07DF9A29B9977C575B99513A2A02F2C085B8CF00",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/jdx/packslip/v1.12.2/packslip-v1.12.2-windows-arm64.zip",
-      "checksum": "CB012419E09539E581956742617B6C25E6A822C2B70DB1B99470535557DEA0BC",
+      "id": "github_release/github.com/jdx/packslip/v1.13.0/packslip-v1.13.0-windows-arm64.zip",
+      "checksum": "55C7AE08C9B9DBFAF5C6104370B6C92B35BDA2BDAB11F68D8B1C2BEA3D5C55ED",
       "algorithm": "sha256"
     },
     {
-      "id": "github_release/github.com/jdx/packslip/v1.12.2/packslip-v1.12.2-windows-x64.zip",
-      "checksum": "79A4241A4CFEF534D0DB4255D1EAC804B385B985AB7495325EE0E4B927A7116E",
+      "id": "github_release/github.com/jdx/packslip/v1.13.0/packslip-v1.13.0-windows-x64.zip",
+      "checksum": "22E32637F1F1601116A38B22B8BCF7001F5026D4106B8FEFD889FFEB5994FE5B",
       "algorithm": "sha256"
     },
     {
