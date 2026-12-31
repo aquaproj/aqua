@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/google/go-github/v93/github"
+	"github.com/google/go-github/v94/github"
 )
 
 var (
@@ -25,13 +25,13 @@ var (
 type MockRepositoriesService struct {
 	// GetLatestReleaseCalls is the number of calls of GetLatestRelease.
 	GetLatestReleaseCalls atomic.Int32
-	Releases []*github.RepositoryRelease
-	Content  string
-	Repo     *github.Repository
-	Tags     []*github.RepositoryTag
-	Asset    string
-	Assets   []*github.ReleaseAsset
-	URL      *url.URL
+	Releases              []*github.RepositoryRelease
+	Content               string
+	Repo                  *github.Repository
+	Tags                  []*github.RepositoryTag
+	Asset                 string
+	Assets                []*github.ReleaseAsset
+	URL                   *url.URL
 }
 
 func (m *MockRepositoriesService) GetLatestRelease(ctx context.Context, repoOwner, repoName string) (*github.RepositoryRelease, *github.Response, error) {
