@@ -133,3 +133,117 @@ packages:
 		})
 	}
 }
+
+func Test_configReader_Read_packageReadFailed(t *testing.T) { //nolint:funlen
+	t.Parallel()
+	const pkgFoo = "- name: foo@v1.0.0\n"
+	data := []struct {
+		name  string
+		files map[string]string
+		exp   bool
+	}{
+		{
+			name: "no failure",
+			files: map[string]string{
+				fileAquaYaml: "import_dir: imports\npackages:\n" + pkgFoo + "- import: bar.yaml\n",
+				"bar.yaml":   "packages:\n",
+			},
+		},
+		{
+			name: "no file matches the import",
+			files: map[string]string{
+				fileAquaYaml: "packages:\n" + pkgFoo + "- import: bar.yaml\n",
+			},
+		},
+		{
+			name: "broken import file",
+			files: map[string]string{
+				fileAquaYaml: "packages:\n- import: bar.yaml\n" + pkgFoo,
+				"bar.yaml":   "packages: [",
+			},
+			exp: true,
+		},
+		{
+			name: "empty import file",
+			files: map[string]string{
+				fileAquaYaml: "packages:\n- import: bar.yaml\n" + pkgFoo,
+				"bar.yaml":   "# - name: bar@v1.0.0\n",
+			},
+			exp: true,
+		},
+		{
+			name: "failure in a nested import file",
+			files: map[string]string{
+				fileAquaYaml: "packages:\n- import: bar.yaml\n" + pkgFoo,
+				"bar.yaml":   "packages:\n- import: baz.yaml\n",
+				"baz.yaml":   "packages: [",
+			},
+			exp: true,
+		},
+		{
+			name: "broken yml file in import_dir",
+			files: map[string]string{
+				fileAquaYaml:      "import_dir: imports\npackages:\n" + pkgFoo,
+				"imports/bar.yml": "packages: [",
+			},
+			exp: true,
+		},
+		{
+			name: "broken yaml file in import_dir",
+			files: map[string]string{
+				fileAquaYaml:       "import_dir: imports\npackages:\n" + pkgFoo,
+				"imports/bar.yaml": "packages: [",
+			},
+			exp: true,
+		},
+		{
+			name: "invalid glob of import",
+			files: map[string]string{
+				fileAquaYaml: "packages:\n- import: '[.yaml'\n" + pkgFoo,
+			},
+			exp: true,
+		},
+		{
+			name: "invalid glob of import_dir",
+			files: map[string]string{
+				fileAquaYaml: "import_dir: '['\npackages:\n" + pkgFoo,
+			},
+			exp: true,
+		},
+		{
+			name: "version_expr fails",
+			files: map[string]string{
+				fileAquaYaml: "packages:\n- name: bar\n  version_expr: readFile('not-found.txt')\n" + pkgFoo,
+			},
+			exp: true,
+		},
+		{
+			name: "go_version_file fails",
+			files: map[string]string{
+				fileAquaYaml: "packages:\n- name: bar\n  go_version_file: not-found.mod\n" + pkgFoo,
+			},
+			exp: true,
+		},
+	}
+	for _, d := range data {
+		t.Run(d.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			testutil.WriteFiles(t, dir, d.files)
+			cfg := &aqua.Config{}
+			if err := reader.New(&config.Param{}).Read(slog.New(slog.DiscardHandler), filepath.Join(dir, fileAquaYaml), cfg); err != nil {
+				t.Fatal(err)
+			}
+			if cfg.PackageReadFailed != d.exp {
+				t.Errorf("PackageReadFailed: wanted %v, got %v", d.exp, cfg.PackageReadFailed)
+			}
+			names := make([]string, len(cfg.Packages))
+			for i, pkg := range cfg.Packages {
+				names[i] = pkg.Name
+			}
+			if diff := cmp.Diff([]string{"foo"}, names); diff != "" {
+				t.Error(diff)
+			}
+		})
+	}
+}

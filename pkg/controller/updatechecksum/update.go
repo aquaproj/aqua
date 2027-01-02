@@ -2,11 +2,13 @@ package updatechecksum
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/aquaproj/aqua/v2/pkg/checksum"
@@ -20,31 +22,44 @@ import (
 	"github.com/suzuki-shunsuke/slog-error/slogerr"
 )
 
+// UpdateChecksum updates the checksum files of the configuration files.
+// Failures to read or resolve packages or to get checksums don't stop the other
+// configuration files, but fail the run at the end.
 func (c *Controller) UpdateChecksum(ctx context.Context, logger *slog.Logger, param *config.Param) error {
-	for _, cfgFilePath := range c.configFinder.Finds(param.CWD, param.ConfigFilePath) {
+	var failedCfgFilePaths []string
+	for _, cfgFilePath := range c.listConfigFiles(param) {
 		if err := c.updateChecksum(ctx, logger, cfgFilePath); err != nil {
-			return err
+			if !errors.Is(err, errFailedToUpdateChecksum) {
+				return err
+			}
+			failedCfgFilePaths = append(failedCfgFilePaths, cfgFilePath)
 		}
 	}
-
-	return c.updateGlobalChecksumFiles(ctx, logger, param)
+	if len(failedCfgFilePaths) != 0 {
+		return slogerr.With(errFailedToUpdateChecksum, "config_file_paths", failedCfgFilePaths) //nolint:wrapcheck
+	}
+	return nil
 }
 
-func (c *Controller) updateGlobalChecksumFiles(ctx context.Context, logger *slog.Logger, param *config.Param) error {
+// listConfigFiles returns the configuration files to process. The global
+// configuration files are included only if param.All is true and they exist.
+func (c *Controller) listConfigFiles(param *config.Param) []string {
+	cfgFilePaths := slices.Clone(c.configFinder.Finds(param.CWD, param.ConfigFilePath))
 	if !param.All {
-		return nil
+		return cfgFilePaths
 	}
 	for _, cfgFilePath := range param.GlobalConfigFilePaths {
 		if _, err := os.Stat(cfgFilePath); err != nil {
 			continue
 		}
-		if err := c.updateChecksum(ctx, logger, cfgFilePath); err != nil {
-			return err
-		}
+		cfgFilePaths = append(cfgFilePaths, cfgFilePath)
 	}
-	return nil
+	return cfgFilePaths
 }
 
+// updateChecksum updates the checksum file of a configuration file.
+// It returns errFailedToUpdateChecksum only if some packages or registries failed
+// and the others were processed.
 func (c *Controller) updateChecksum(ctx context.Context, logger *slog.Logger, cfgFilePath string) (namedErr error) { //nolint:cyclop
 	cfg := &aqua.Config{}
 	if cfgFilePath == "" {
@@ -68,10 +83,14 @@ func (c *Controller) updateChecksum(ctx context.Context, logger *slog.Logger, cf
 	if err != nil {
 		return err //nolint:wrapcheck
 	}
-	pkgs, _ := config.ListPackagesNotOverride(logger, cfg, registryContents)
-	failed := false
+	pkgs, failed := config.ListPackagesNotOverride(logger, cfg, registryContents)
+	if cfg.PackageReadFailed {
+		failed = true
+	}
 	defer func() {
-		if c.prune {
+		// Checksums of packages that failed aren't looked up, so they can't be
+		// distinguished from unused ones.
+		if c.prune && !failed {
 			checksums.Prune()
 		}
 		if err := checksums.UpdateFile(checksumFilePath); err != nil {
