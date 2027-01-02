@@ -109,6 +109,9 @@ type Config struct {
 	Registries Registries `json:"registries"`                                       // Registry configurations
 	Checksum   *Checksum  `json:"checksum,omitempty"`                               // Checksum validation settings
 	ImportDir  string     `yaml:"import_dir,omitempty" json:"import_dir,omitempty"` // Directory for importing configurations
+	// PackageReadFailed is true if some packages were dropped because they couldn't be
+	// read, such as by a broken import file. The reader only logs the failure.
+	PackageReadFailed bool `yaml:"-" json:"-"`
 }
 
 // Validate validates the configuration for correctness.

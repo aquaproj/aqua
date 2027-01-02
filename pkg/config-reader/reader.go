@@ -70,9 +70,10 @@ func (r *ConfigReader) readPackages(logger *slog.Logger, configFilePath string, 
 		if pkg == nil {
 			continue
 		}
-		subPkgs, err := r.readPackage(logger, configFilePath, pkg)
+		subPkgs, err := r.readPackage(logger, configFilePath, cfg, pkg)
 		if err != nil {
 			slogerr.WithError(logger, err).Error("read a package")
+			cfg.PackageReadFailed = true
 			continue
 		}
 		if subPkgs == nil {
@@ -92,18 +93,20 @@ func (r *ConfigReader) readImportDir(logger *slog.Logger, configFilePath string,
 	if cfg.ImportDir == "" {
 		return nil
 	}
-	pkgs1, err := r.importFiles(logger, configFilePath, filepath.Join(cfg.ImportDir, "*.yml"))
+	pkgs1, err := r.importFiles(logger, configFilePath, cfg, filepath.Join(cfg.ImportDir, "*.yml"))
 	if err != nil {
 		slogerr.WithError(logger, err).Error("read import files")
+		cfg.PackageReadFailed = true
 	}
-	pkgs2, err := r.importFiles(logger, configFilePath, filepath.Join(cfg.ImportDir, "*.yaml"))
+	pkgs2, err := r.importFiles(logger, configFilePath, cfg, filepath.Join(cfg.ImportDir, "*.yaml"))
 	if err != nil {
 		slogerr.WithError(logger, err).Error("read import files")
+		cfg.PackageReadFailed = true
 	}
 	return append(pkgs1, pkgs2...)
 }
 
-func (r *ConfigReader) readPackage(logger *slog.Logger, configFilePath string, pkg *aqua.Package) ([]*aqua.Package, error) {
+func (r *ConfigReader) readPackage(logger *slog.Logger, configFilePath string, cfg *aqua.Config, pkg *aqua.Package) ([]*aqua.Package, error) {
 	if pkg.GoVersionFile != "" {
 		// go_version_file
 		if err := readGoVersionFile(configFilePath, pkg); err != nil {
@@ -131,10 +134,13 @@ func (r *ConfigReader) readPackage(logger *slog.Logger, configFilePath string, p
 	}
 	// import
 	logger = logger.With("import", pkg.Import)
-	return r.importFiles(logger, configFilePath, pkg.Import)
+	return r.importFiles(logger, configFilePath, cfg, pkg.Import)
 }
 
-func (r *ConfigReader) importFiles(logger *slog.Logger, configFilePath string, importGlob string) ([]*aqua.Package, error) {
+// importFiles reads the files matching importGlob and returns their packages.
+// A file that can't be read is logged and skipped, and recorded in cfg, the
+// configuration importing the files.
+func (r *ConfigReader) importFiles(logger *slog.Logger, configFilePath string, cfg *aqua.Config, importGlob string) ([]*aqua.Package, error) {
 	p := filepath.Join(filepath.Dir(configFilePath), importGlob)
 	filePaths, err := filepath.Glob(p)
 	if err != nil {
@@ -147,7 +153,11 @@ func (r *ConfigReader) importFiles(logger *slog.Logger, configFilePath string, i
 		subCfg := &aqua.Config{}
 		if err := r.Read(logger, filePath, subCfg); err != nil {
 			slogerr.WithError(logger, err).Error("read an import file")
+			cfg.PackageReadFailed = true
 			continue
+		}
+		if subCfg.PackageReadFailed {
+			cfg.PackageReadFailed = true
 		}
 		pkgs = append(pkgs, subCfg.Packages...)
 	}
