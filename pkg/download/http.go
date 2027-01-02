@@ -46,7 +46,11 @@ func (dl *httpDownloader) Download(ctx context.Context, u string) (io.ReadCloser
 	}
 	if resp.StatusCode >= http.StatusBadRequest {
 		discardBody(resp.Body)
-		return nil, 0, slogerr.With(errInvalidHTTPStatusCode, //nolint:wrapcheck
+		err := errInvalidHTTPStatusCode
+		if resp.StatusCode == http.StatusNotFound {
+			err = errNotFound
+		}
+		return nil, 0, slogerr.With(err, //nolint:wrapcheck
 			"http_status_code", resp.StatusCode)
 	}
 	return resp.Body, resp.ContentLength, nil

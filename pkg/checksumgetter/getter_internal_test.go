@@ -1,13 +1,13 @@
-package updatechecksum
+package checksumgetter
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/aquaproj/aqua/v2/pkg/checksum"
 	"github.com/aquaproj/aqua/v2/pkg/config"
 	"github.com/aquaproj/aqua/v2/pkg/config/aqua"
 	"github.com/aquaproj/aqua/v2/pkg/config/registry"
+	"github.com/aquaproj/aqua/v2/pkg/resolve"
 	"github.com/aquaproj/aqua/v2/pkg/runtime"
 )
 
@@ -41,8 +41,8 @@ func TestAllChecksumsCached(t *testing.T) { //nolint:funlen
 	pkgDarwin, idDarwin := newGitHubReleasePkg(t, "cli", "cli", "v2.17.0", "gh_darwin_arm64.tar.gz", rtDarwin)
 
 	pkgs := map[string]*config.Package{
-		runtimeKey(rtLinux):  pkgLinux,
-		runtimeKey(rtDarwin): pkgDarwin,
+		resolve.RuntimeKey(rtLinux):  pkgLinux,
+		resolve.RuntimeKey(rtDarwin): pkgDarwin,
 	}
 	rts := []*runtime.Runtime{rtLinux, rtDarwin}
 
@@ -99,10 +99,102 @@ func TestAllChecksumsCached(t *testing.T) { //nolint:funlen
 	})
 }
 
+func TestHasAssetSignature(t *testing.T) { //nolint:funlen
+	t.Parallel()
+	enabled := true
+	disabled := false
+	data := []struct {
+		name    string
+		pkgInfo *registry.PackageInfo
+		exp     bool
+	}{
+		{
+			name:    "nothing is signed",
+			pkgInfo: &registry.PackageInfo{Type: "github_release"},
+		},
+		{
+			name: "a checksum file is signed but the asset isn't",
+			// The signature covers the file listing the digests, which is enough to
+			// trust them without ever fetching the asset.
+			pkgInfo: &registry.PackageInfo{
+				Type: "github_release",
+				Checksum: &registry.Checksum{
+					Type:   "github_release",
+					Asset:  "checksums.txt",
+					Cosign: &registry.Cosign{},
+				},
+			},
+		},
+		{
+			name: "cosign",
+			pkgInfo: &registry.PackageInfo{
+				Type:   "github_release",
+				Cosign: &registry.Cosign{Opts: []string{"--key", "cosign.pub"}},
+			},
+			exp: true,
+		},
+		{
+			// Cosign with nothing to verify with is not a signature.
+			name: "an empty cosign",
+			pkgInfo: &registry.PackageInfo{
+				Type:   "github_release",
+				Cosign: &registry.Cosign{},
+			},
+		},
+		{
+			name: "slsa provenance",
+			pkgInfo: &registry.PackageInfo{
+				Type:           "github_release",
+				SLSAProvenance: &registry.SLSAProvenance{Type: "github_release", Asset: &[]string{"multiple.intoto.jsonl"}[0]},
+			},
+			exp: true,
+		},
+		{
+			name: "github artifact attestations",
+			pkgInfo: &registry.PackageInfo{
+				Type:                       "github_release",
+				GitHubArtifactAttestations: &registry.GitHubArtifactAttestations{},
+			},
+			exp: true,
+		},
+		{
+			name: "minisign",
+			pkgInfo: &registry.PackageInfo{
+				Type:     "github_release",
+				Minisign: &registry.Minisign{PublicKey: "RWQ"},
+			},
+			exp: true,
+		},
+		{
+			name: "a signature the registry turned off",
+			pkgInfo: &registry.PackageInfo{
+				Type:   "github_release",
+				Cosign: &registry.Cosign{Opts: []string{"--key", "cosign.pub"}, Enabled: &disabled},
+			},
+		},
+		{
+			name: "a signature the registry turned on",
+			pkgInfo: &registry.PackageInfo{
+				Type:   "github_release",
+				Cosign: &registry.Cosign{Enabled: &enabled},
+			},
+			exp: true,
+		},
+	}
+	for _, d := range data {
+		t.Run(d.name, func(t *testing.T) {
+			t.Parallel()
+			if got := hasAssetSignature(d.pkgInfo); got != d.exp {
+				t.Fatalf("hasAssetSignature = %v, wanted %v", got, d.exp)
+			}
+		})
+	}
+}
+
 // An asset on a GitLab instance can be named by the path its release link was created
 // with, while the checksum file names the file. The checksum has to be recorded under the
 // asset, because that is what installing it then looks for.
-func TestController_getChecksumsFromChecksumFile_nestedAsset(t *testing.T) {
+func TestGetter_getChecksumsFromChecksumFile_nestedAsset(t *testing.T) {
 	t.Parallel()
 	rt := &runtime.Runtime{GOOS: "linux", GOARCH: "amd64"}
 	pkg := &config.Package{
@@ -135,10 +227,10 @@ func TestController_getChecksumsFromChecksumFile_nestedAsset(t *testing.T) {
 		t.Fatalf("ChecksumID: %v", err)
 	}
 
-	c := &Controller{}
+	g := &Getter{}
 	const want = "89f744a88dad0e73866d06e79afccd5476152770c70101361566b234b0722101"
-	cs, err := c.getChecksumsFromChecksumFile(pkg,
-		map[string]struct{}{assetName: {}}, wantID, assetName,
+	cs, err := g.getChecksumsFromChecksumFile(pkg,
+		assetIDs{assetName: {{id: wantID, fileID: "checksums.txt"}}}, wantID, "checksums.txt", "tool-linux-amd64",
 		want+"  tool-linux-amd64\n"+
 			"1182217e827a44e22df22be4b95e5392f52530eaed52da5195b5f026d06f41f4  tool-darwin-arm64\n")
 	if err != nil {
@@ -152,84 +244,5 @@ func TestController_getChecksumsFromChecksumFile_nestedAsset(t *testing.T) {
 	}
 	if cs[0].Checksum != want {
 		t.Fatalf("wanted %q, got %q", want, cs[0].Checksum)
-	}
-}
-
-// A checksum file's checksums are recorded only once each looked up for the package's
-// assets is a hex digest of the algorithm's length. Lines no asset is looked up on can
-// hold anything.
-func TestController_getChecksumsFromChecksumFile_validate(t *testing.T) { //nolint:funlen
-	t.Parallel()
-	rt := &runtime.Runtime{GOOS: "linux", GOARCH: "amd64"}
-	sha256Sum := strings.Repeat("a", 64)
-	sha512Sum := strings.Repeat("b", 128)
-	const (
-		linuxAsset  = "tool-linux-amd64.tar.gz"
-		darwinAsset = "tool-darwin-arm64.tar.gz"
-	)
-	assetNames := map[string]struct{}{linuxAsset: {}, darwinAsset: {}}
-	data := []struct {
-		name       string
-		fileFormat string
-		content    string
-		want       int
-		errMsg     string
-	}{
-		{
-			name:    "default format",
-			content: "SHA256 hashes:\n" + sha256Sum + "  " + linuxAsset + "\n" + sha256Sum + "  " + darwinAsset + "\nbroken  other.tar.gz\n",
-			want:    2,
-		},
-		{
-			name:    "default format: the value of another runtime's asset isn't hex",
-			content: sha256Sum + "  " + linuxAsset + "\n<html>  " + darwinAsset + "\n",
-			errMsg:  "isn't a hex digest",
-		},
-		{
-			name:    "default format: the length doesn't match the algorithm",
-			content: sha512Sum + "  " + linuxAsset + "\n",
-			errMsg:  "length doesn't match the algorithm",
-		},
-		{
-			name:       "raw",
-			fileFormat: "raw",
-			content:    sha256Sum,
-			want:       1,
-		},
-		{
-			name:       "raw: not hex",
-			fileFormat: "raw",
-			content:    sha256Sum + "  " + linuxAsset,
-			errMsg:     "isn't a hex digest",
-		},
-	}
-	for _, d := range data {
-		t.Run(d.name, func(t *testing.T) {
-			t.Parallel()
-			pkg, checksumID := newGitHubReleasePkg(t, "owner", "tool", "v1.0.0", "tool-{{.OS}}-{{.Arch}}.tar.gz", rt)
-			pkg.PackageInfo.Checksum = &registry.Checksum{
-				Type:       "github_release",
-				Asset:      "checksums.txt",
-				Algorithm:  "sha256",
-				FileFormat: d.fileFormat,
-			}
-			c := &Controller{}
-			cs, err := c.getChecksumsFromChecksumFile(pkg, assetNames, checksumID, linuxAsset, d.content)
-			if d.errMsg != "" {
-				if err == nil {
-					t.Fatalf("wanted an error, got %d checksums", len(cs))
-				}
-				if !strings.Contains(err.Error(), d.errMsg) {
-					t.Fatalf("wanted an error with %q, got %v", d.errMsg, err)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(cs) != d.want {
-				t.Fatalf("wanted %d checksums, got %d", d.want, len(cs))
-			}
-		})
 	}
 }

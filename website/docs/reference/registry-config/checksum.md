@@ -91,6 +91,12 @@ The following `file_format` are supported.
 
 - `regexp`
 - `raw`
+- `json`
+
+Whatever the format, the checksum aqua takes for an asset must be a hex digest of the length of `algorithm`:
+32 characters for `md5`, 40 for `sha1`, 64 for `sha256`, and 128 for `sha512`, in either case.
+Otherwise aqua fails without recording it, so a broken value, such as what a too broad regular expression captures, doesn't end up in a lock file or `aqua-checksums.json`.
+Only the checksums of the assets aqua looks up are checked: other lines of the file, such as a heading, can hold anything.
 
 Whatever the format, the checksum aqua takes for an asset must be a hex digest of the length of `algorithm`:
 32 characters for `md5`, 40 for `sha1`, 64 for `sha256`, and 128 for `sha512`, in either case.
@@ -111,3 +117,40 @@ pattern:
 aqua extracts pairs of checksum and asset name using regular expressions.
 Extracted values are contents of the first capturing groups.
 If the checksum file includes only one checksum, you can omit `pattern.file`.
+
+### `json`
+
+`json` reads a checksum file in JSON with an [expr-lang](https://expr-lang.org/) expression `expr`.
+Use it when a package publishes its checksums in a JSON file, such as a manifest of a release.
+
+e.g. kiro.dev/kiro-cli, whose manifest lists the latest version only:
+
+```yaml
+checksum:
+  type: http
+  url: https://prod.download.cli.kiro.dev/stable/latest/manifest.json
+  file_format: json
+  algorithm: sha256
+  expr: |
+    Content.version != Version ? {} : fromPairs(map(Content.packages, {[split(.download, "/")[-1], .sha256]}))
+```
+
+The expression is given the following values.
+
+- `Content`: the checksum file parsed as JSON
+- `Version`: the package version
+
+It must return a map of file names to checksums.
+The asset is looked up by its name, and then by the base name of it.
+
+An empty map, or `nil`, means the file has no checksum for the version.
+A file that lists only some versions, like the one above, should return an empty map for a version it doesn't list:
+an asset's name is often the same across versions, and returning the checksums of another version would record a wrong checksum.
+
+When the map doesn't have the asset, aqua calculates the checksum from the asset instead, as it does with no checksum file:
+`aqua lock update` and `aqua update-checksum` download the asset to calculate its checksum, and `aqua install` records the checksum of the downloaded asset.
+With the other formats, `aqua install` fails when the checksum file doesn't list the asset.
+
+aqua fails when the file isn't JSON, when the expression fails, or when it returns something other than a map of strings.
+
+An older aqua doesn't know `json` and fails to read the checksum file.

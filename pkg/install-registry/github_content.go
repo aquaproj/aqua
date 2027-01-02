@@ -2,16 +2,13 @@ package registry
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
-	"os"
 
 	"github.com/aquaproj/aqua/v2/pkg/checksum"
 	"github.com/aquaproj/aqua/v2/pkg/config/aqua"
 	"github.com/aquaproj/aqua/v2/pkg/config/registry"
 	"github.com/aquaproj/aqua/v2/pkg/domain"
-	"go.yaml.in/yaml/v2"
 )
 
 const registryFilePermission = 0o600
@@ -40,19 +37,14 @@ func (is *Installer) getGitHubContentRegistry(ctx context.Context, logger *slog.
 	}
 
 	// Parse the content before writing it, so content that isn't a registry is never left on disk.
-	registryContent := &registry.Config{}
-	if isJSON(registryFilePath) {
-		if err := json.Unmarshal(content, registryContent); err != nil {
-			return nil, fmt.Errorf("parse the registry configuration file as JSON: %w", err)
-		}
-	} else if err := yaml.Unmarshal(content, registryContent); err != nil {
-		return nil, fmt.Errorf("parse the registry configuration file as YAML: %w", err)
+	registryContent, err := parseRegistry(registryFilePath, content)
+	if err != nil {
+		return nil, err
 	}
 
-	// WriteFile applies the permissions only when it creates the file, so the
-	// file must not be created before it. Creating it first left every registry
-	// file at 0644 rather than the 0600 intended here.
-	if err := os.WriteFile(registryFilePath, content, registryFilePermission); err != nil {
+	// The file is written to a temporary file and renamed into place, so another aqua
+	// reading the registry never sees it half written.
+	if err := writeFileAtomically(registryFilePath, content); err != nil {
 		return nil, fmt.Errorf("write the configuration file: %w", err)
 	}
 	return registryContent, nil

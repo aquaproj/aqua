@@ -12,6 +12,10 @@ type Checksum struct {
 	URL string `yaml:",omitempty" json:"url,omitempty"`
 	// FileFormat specifies the format of the checksum file.
 	FileFormat string `yaml:"file_format,omitempty" json:"file_format,omitempty"`
+	// Expr is an expr-lang expression that reads a checksum file whose file_format
+	// is "json". It is given the parsed file as Content and the package version as
+	// Version, and returns a map of file names to checksums.
+	Expr string `yaml:",omitempty" json:"expr,omitempty"`
 	// Algorithm specifies the hash algorithm used for checksums.
 	Algorithm string `yaml:",omitempty" json:"algorithm,omitempty" jsonschema:"enum=md5,enum=sha1,enum=sha256,enum=sha512"`
 	// Pattern defines how to extract checksums from the checksum file.

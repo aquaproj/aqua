@@ -320,6 +320,31 @@ func TestController_checkChecksumCosign(t *testing.T) { //nolint:funlen
 			},
 		},
 		{
+			name: "keyless bundle takes precedence over the other bundle",
+			pkgInfo: &registry.PackageInfo{
+				RepoOwner: repoOwner,
+				RepoName:  repoName,
+			},
+			checksumFileName: fileChecksumsTxt,
+			assetNames: map[string]struct{}{
+				fileChecksumsTxt:                      {},
+				"checksums.txt.sigstore.json":         {},
+				"checksums.txt-keyless.sigstore.json": {},
+			},
+			want: &registry.Cosign{
+				Bundle: &registry.DownloadedFile{
+					Type:  pkgTypeGitHubRelease,
+					Asset: new("checksums.txt-keyless.sigstore.json"),
+				},
+				Opts: []string{
+					flagCertIdentityRegexp,
+					regexpCertIdentity,
+					flagCertOIDCIssuer,
+					urlOIDCIssuer,
+				},
+			},
+		},
+		{
 			name: "with certificate and signature",
 			pkgInfo: &registry.PackageInfo{
 				RepoOwner: repoOwner,
@@ -341,6 +366,32 @@ func TestController_checkChecksumCosign(t *testing.T) { //nolint:funlen
 					urlOIDCIssuer,
 					flagSignature,
 					"https://github.com/owner/repo/releases/download/{{.Version}}/checksums.txt-keyless.sig",
+				},
+			},
+		},
+		{
+			name: "a keyless signature with a dot is preferred over another signature",
+			pkgInfo: &registry.PackageInfo{
+				RepoOwner: repoOwner,
+				RepoName:  repoName,
+			},
+			checksumFileName: fileChecksumsTxt,
+			assetNames: map[string]struct{}{
+				fileChecksumsTxt:            {},
+				fileChecksumsTxtSig:         {},
+				"checksums.txt.keyless.sig": {},
+				"checksums.txt.pem":         {},
+			},
+			want: &registry.Cosign{
+				Opts: []string{
+					"--certificate",
+					"https://github.com/owner/repo/releases/download/{{.Version}}/checksums.txt.pem",
+					flagCertIdentityRegexp,
+					regexpCertIdentity,
+					flagCertOIDCIssuer,
+					urlOIDCIssuer,
+					flagSignature,
+					"https://github.com/owner/repo/releases/download/{{.Version}}/checksums.txt.keyless.sig",
 				},
 			},
 		},
@@ -661,7 +712,7 @@ func TestSLSAProvenance(t *testing.T) {
 	for _, tt := range provenanceCases() {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := slsaProvenance(&registry.PackageInfo{Asset: tt.pkgAsset}, tt.assets, tt.tag)
+			got := slsaProvenance(&registry.PackageInfo{Asset: tt.pkgAsset}, tt.assets, tt.tag, nil)
 			if tt.want == "" {
 				if got != nil {
 					t.Fatalf("claimed %q, want nothing", *got.Asset)
@@ -686,7 +737,7 @@ func TestController_patchRelease_packslip(t *testing.T) {
 		RepoName:  "hk",
 	}
 	c := &Controller{}
-	c.patchRelease(slog.New(slog.DiscardHandler), pkgInfo, "jdx/hk", "v2.5.0", []string{
+	c.patchRelease(slog.New(slog.DiscardHandler), &Config{}, pkgInfo, "jdx/hk", "v2.5.0", []string{
 		"hk-aarch64-apple-darwin.tar.gz",
 		"hk-x86_64-unknown-linux-musl.tar.gz",
 		"checksums.txt",
