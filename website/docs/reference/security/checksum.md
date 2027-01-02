@@ -110,6 +110,8 @@ You can remove unused checksums by setting `-prune` option.
 aqua update-checksum -prune
 ```
 
+If aqua fails to process some packages or registries in a configuration file, `-prune` doesn't remove any checksums for that file, because aqua can't tell which checksums are unused.
+
 ## Verify checksums of Registries
 
 aqua >= [v1.30.0](https://github.com/aquaproj/aqua/releases/tag/v1.30.0)
